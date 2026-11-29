@@ -32,7 +32,7 @@ CQ RWLauncher 为铁锈战争玩家量身打造，主要特性如下：
 | **后端 / 核心逻辑** | Python 3（`backend/`） |
 | **前端 / 界面** | Vue 3 + TypeScript + Vite + Element Plus（`frontend/src/`） |
 | **桌面框架** | pywebview（`frontend/src/api/pywebview.ts`） |
-| **打包与分发** | PyInstaller（`build/`、`CQ-RWLauncher.spec`）+ Inno Setup（`build/installer.iss`） |
+| **打包与分发** | PyInstaller（`build/rwlauncher.spec`）+ Inno Setup（`build/installer.iss`） |
 
 ---
 
@@ -74,7 +74,7 @@ CQ RWLauncher 为铁锈战争玩家量身打造，主要特性如下：
 ### 构建与打包
 
 - **前端构建**：在 `frontend/` 目录下执行 `npm run build`，产物输出到 `frontend/dist/`。
-- **Python 打包**：使用项目根目录的 `CQ-RWLauncher.spec` 配合 PyInstaller 进行打包。
+- **Python 打包**：使用 `build/rwlauncher.spec` 配合 PyInstaller 进行打包，产物为 `dist/CQRWLauncher.exe`。
 - **安装包制作**：使用 `build/installer.iss` 通过 Inno Setup 生成 Windows 安装程序。
 
 ---
@@ -96,7 +96,6 @@ cq-rwlauncher/
 ├── binaries/             # 第三方依赖说明（如 Locale Emulator）
 ├── tests/                # 单元测试与集成测试
 ├── requirements.txt      # Python 依赖
-├── CQ-RWLauncher.spec    # PyInstaller 打包配置
 └── run_dev.py            # 本地开发启动入口
 ```
 

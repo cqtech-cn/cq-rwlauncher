@@ -1,14 +1,13 @@
 <script setup lang="ts">
 /**
- * 服务可用性页：状态页风格（类似 status.deepseek.com）。
- * 数据由配套服务 /api/status 提供：公网服务探测 + 本机服务器资源 + 事件记录。
+ * 本地状态页：本机运行环境状态 + 手动诊断 + 本地事件记录。
  * 同时提供 FRP 内网穿透管理。
- * 左侧边栏分页：实时状态 / 故障诊断（仅手动全项诊断） / 事件记录 / 服务器信息
+ * 左侧边栏分页：实时状态 / 故障诊断 / 事件记录
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { diagnoseApi, frpApi, platformApi, whenReady } from '@/api/pywebview'
-import type { DiagnoseReport, FrpConfigData, FrpStatusData } from '@/api/pywebview'
+import { diagnoseApi, frpApi, localStatusApi, whenReady } from '@/api/pywebview'
+import type { DiagnoseReport, FrpConfigData, FrpStatusData, LocalServiceState, LocalStatusEvent } from '@/api/pywebview'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -18,39 +17,15 @@ const sidebarSections = [
   { key: 'status', label: '实时状态' },
   { key: 'diagnose', label: '故障诊断' },
   { key: 'events', label: '事件记录' },
-  { key: 'server', label: '服务器信息' },
 ]
 const activeSection = ref('status')
 
 // —— 状态页 ——
-interface SvcItem {
-  name: string
-  url: string
-  status: 'normal' | 'down'
-  latency_ms?: number
-  uptime_7d?: number
-  detail?: string
-  note?: string
-}
-interface SvrInfo {
-  hostname?: string
-  memory_percent?: number | null
-  disk_percent?: number | null
-  uptime_hours?: number | null
-}
-interface StatusEvent {
-  service: string
-  level: string
-  detail?: string
-  time?: string
-}
-
 const loading = ref(false)
 const lastError = ref('')
 const checkedAt = ref('')
-const services = ref<SvcItem[]>([])
-const server = ref<SvrInfo>({})
-const events = ref<StatusEvent[]>([])
+const services = ref<LocalServiceState[]>([])
+const events = ref<LocalStatusEvent[]>([])
 const autoRefresh = ref(true)
 let timer: number | null = null
 
@@ -64,41 +39,30 @@ const displayedEvents = computed(() => {
 })
 const totalEventCount = computed(() => events.value.length)
 
-const downCount = computed(() => services.value.filter((s) => s.status === 'down').length)
-const overallOk = computed(() => services.value.length > 0 && downCount.value === 0)
+const abnormalCount = computed(() => services.value.filter((s) => s.status !== 'normal').length)
+const overallOk = computed(() => services.value.length > 0 && abnormalCount.value === 0)
 const overallLabel = computed(() => {
   if (services.value.length === 0) return t('status.noData')
-  return overallOk.value ? t('status.allOk') : t('status.downCount', { count: downCount.value })
+  return overallOk.value ? t('status.allOk') : t('status.abnormalCount', { count: abnormalCount.value })
 })
-
-const fmtPct = (v?: number | null) => (v == null ? '--' : v.toFixed(1) + '%')
-const fmtHours = (v?: number | null) => {
-  if (v == null) return '--'
-  if (v >= 24) return (v / 24).toFixed(1) + t('status.days')
-  return v.toFixed(1) + t('status.hours')
-}
 
 const load = async () => {
   loading.value = true
   lastError.value = ''
   try {
-    const r = await platformApi.status()
-    if (r.ok && r.data) {
-      const d = r.data
-      checkedAt.value = d.checked_at || ''
-      services.value = d.services || []
-      server.value = d.server || {}
-      events.value = d.events || []
+    const r = await localStatusApi.status()
+    if (r.ok) {
+      checkedAt.value = r.checked_at || ''
+      services.value = r.services || []
+      events.value = r.events || []
     } else {
       lastError.value = r.error || t('status.msg.fetchFailed')
       services.value = []
-      server.value = {}
       events.value = []
     }
   } catch (e: any) {
     lastError.value = e?.message || t('status.msg.fetchFailed')
     services.value = []
-    server.value = {}
     events.value = []
   } finally {
     loading.value = false
@@ -328,24 +292,16 @@ onUnmounted(() => {
             <div v-if="lastError" class="status__error">{{ lastError }}</div>
             <div v-else-if="services.length === 0 && !loading" class="status__empty">{{ t('status.empty') }}</div>
             <div v-else class="status__list">
-              <div v-for="(it, i) in services" :key="i" class="status__item" :class="it.status === 'down' ? 'status__item--down' : ''">
-                <span :class="['status__dot', it.status === 'normal' ? 'status__dot--ok' : 'status__dot--bad']" />
+              <div v-for="it in services" :key="it.key" class="status__item" :class="it.status === 'down' ? 'status__item--down' : ''">
+                <span :class="['status__dot', it.status === 'normal' ? 'status__dot--ok' : it.status === 'warn' ? 'status__dot--warn' : 'status__dot--bad']" />
                 <div class="status__item-body">
                   <div class="status__item-name">{{ it.name }}</div>
-                  <div class="status__item-url text-mono">{{ it.url }}</div>
-                  <span v-if="it.status === 'down' && (it.note || it.detail)" class="status__note" :title="it.note || it.detail">{{ it.note || it.detail }}</span>
+                  <span v-if="it.detail" class="status__note" :title="it.detail">{{ it.detail }}</span>
                 </div>
                 <div class="status__item-right">
-                  <span v-if="it.uptime_7d != null" class="status__uptime" :class="it.uptime_7d >= 100 ? 'status__uptime--ok' : 'status__uptime--warn'">
-                    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-                      <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
-                      <path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-                    </svg>
-                    <span>{{ t('status.uptime', { value: it.uptime_7d }) }}</span>
-                  </span>
                   <span v-if="it.latency_ms != null" class="status__latency">{{ it.latency_ms }} ms</span>
-                  <span :class="['status__badge', it.status === 'normal' ? 'status__badge--ok' : 'status__badge--bad']">
-                    {{ it.status === 'normal' ? t('status.normal') : t('status.down') }}
+                  <span :class="['status__badge', it.status === 'normal' ? 'status__badge--ok' : it.status === 'warn' ? 'status__badge--warn' : 'status__badge--bad']">
+                    {{ it.status === 'normal' ? t('status.normal') : it.status === 'warn' ? t('status.warn') : t('status.down') }}
                   </span>
                 </div>
               </div>
@@ -436,11 +392,11 @@ onUnmounted(() => {
             <div v-if="!events.length && !loading" class="status__empty">暂无事件记录</div>
             <div class="status__events">
               <div v-for="(e, i) in displayedEvents" :key="i" class="status__event" :class="e.level === 'down' ? 'status__event--down' : 'status__event--ok'">
-                <span :class="['status__dot', e.level === 'down' ? 'status__dot--bad' : 'status__dot--ok']" />
+                <span :class="['status__dot', e.level === 'down' ? 'status__dot--bad' : e.level === 'warn' ? 'status__dot--warn' : 'status__dot--ok']" />
                 <span class="status__event-time text-mono">{{ e.time }}</span>
                 <span class="status__event-service">{{ e.service }}</span>
-                <span :class="['status__badge', e.level === 'down' ? 'status__badge--bad' : 'status__badge--ok']">
-                  {{ e.level === 'down' ? t('status.down') : t('status.eventNormal') }}
+                <span :class="['status__badge', e.level === 'down' ? 'status__badge--bad' : e.level === 'warn' ? 'status__badge--warn' : 'status__badge--ok']">
+                  {{ e.level === 'down' ? t('status.down') : e.level === 'warn' ? t('status.warn') : t('status.eventNormal') }}
                 </span>
                 <span v-if="e.detail" class="status__event-detail" :title="e.detail">{{ e.detail }}</span>
               </div>
@@ -456,32 +412,6 @@ onUnmounted(() => {
             </div>
           </section>
           <div v-else-if="!loading" class="status__empty">暂无事件记录</div>
-        </div>
-
-        <!-- 服务器信息 -->
-        <div v-show="activeSection === 'server'" class="status-page__panel">
-          <section v-if="server.hostname" class="status__section">
-            <h2 class="status__section-title">{{ t('status.localServer') }}</h2>
-            <div class="status__server">
-              <div class="status__server-item">
-                <span class="status__server-label">{{ t('status.hostname') }}</span>
-                <span class="status__server-value text-mono">{{ server.hostname }}</span>
-              </div>
-              <div class="status__server-item">
-                <span class="status__server-label">{{ t('status.memory') }}</span>
-                <span class="status__server-value">{{ fmtPct(server.memory_percent) }}</span>
-              </div>
-              <div class="status__server-item">
-                <span class="status__server-label">{{ t('status.disk') }}</span>
-                <span class="status__server-value">{{ fmtPct(server.disk_percent) }}</span>
-              </div>
-              <div class="status__server-item">
-                <span class="status__server-label">{{ t('status.runTime') }}</span>
-                <span class="status__server-value">{{ fmtHours(server.uptime_hours) }}</span>
-              </div>
-            </div>
-          </section>
-          <div v-else-if="!loading" class="status__empty">暂无服务器信息</div>
         </div>
 
       </div>
@@ -782,6 +712,7 @@ onUnmounted(() => {
   border-radius: var(--r-full);
 }
 .status__dot--ok { background: var(--success-text); box-shadow: 0 0 0 4px var(--success-bg); }
+.status__dot--warn { background: var(--warn-text); box-shadow: 0 0 0 4px var(--warn-bg); }
 .status__dot--bad { background: var(--danger-text); box-shadow: 0 0 0 4px var(--danger-bg); }
 .status__item-body {
   flex: 1;
@@ -795,26 +726,12 @@ onUnmounted(() => {
   font-weight: 500;
   color: var(--text);
 }
-.status__item-url {
-  font-size: 11px;
-  color: var(--text-4);
-  word-break: break-all;
-}
 .status__item-right {
   flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 12px;
 }
-.status__uptime {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  font-family: 'Cascadia Code', 'Consolas', monospace;
-}
-.status__uptime--ok { color: var(--success-text); }
-.status__uptime--warn { color: var(--warn-text); }
 .status__badge {
   padding: 3px 10px;
   font-size: 11px;
@@ -833,7 +750,7 @@ onUnmounted(() => {
 .status__note {
   font-size: 11px;
   line-height: 1.5;
-  color: var(--danger-text);
+  color: var(--text-3);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -857,32 +774,6 @@ onUnmounted(() => {
   color: var(--text-4);
   border: 1px dashed var(--border);
   border-radius: var(--r-md);
-}
-
-/* 服务器信息 */
-.status__server {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-}
-.status__server-item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: var(--sp-3) 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--panel-solid);
-  box-shadow: var(--shadow-1);
-}
-.status__server-label {
-  font-size: 11px;
-  color: var(--text-4);
-}
-.status__server-value {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text);
 }
 
 /* 事件记录 */

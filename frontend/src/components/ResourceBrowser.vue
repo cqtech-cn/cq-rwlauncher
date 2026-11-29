@@ -9,8 +9,7 @@
  *  - 本组件只负责搜索 / 翻页 / 在下载完成时刷新对应 item 的 installed 状态
  */
 import { onMounted, ref, onUnmounted, computed, reactive } from 'vue'
-import { ElMessage } from 'element-plus'
-import { resourceApi, platformApi, type ResourceItem, whenReady } from '@/api/pywebview'
+import { resourceApi, type ResourceItem, whenReady } from '@/api/pywebview'
 import { on, RW_EVENTS } from '@/api/events'
 import ResourceCard from './ResourceCard.vue'
 import { useI18n } from 'vue-i18n'
@@ -18,9 +17,6 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 
 const props = defineProps<{ kind: 'mod' | 'map' }>()
-
-/** 数据源：rtsbox=末忆铁锈盒子 / platform=平台自有 */
-const source = ref<'rtsbox' | 'platform'>('rtsbox')
 
 const items = ref<ResourceItem[]>([])
 const keyword = ref('')
@@ -30,13 +26,6 @@ const pageSize = 20
 const loading = ref(false)
 const error = ref<string | null>(null)
 const hasMore = ref(true)
-
-/**
- * 渠道降级 / 不可用提示条。
- * 账号服务不可用只会影响「平台」渠道，铁锈盒子直连照常可用，
- * 因此这里用醒目的提示条告知用户，而不是把整页判成错误。
- */
-const notice = ref<{ kind: 'warn' | 'error'; text: string; detail?: string; action?: 'switch-rtsbox' | 'retry' } | null>(null)
 
 // —— 高级检索 ——
 const advancedOpen = ref(false)
@@ -48,12 +37,11 @@ const filters = reactive({
   sort: 'default',   // default / version_desc / version_asc
 })
 
-const itemKey = (it: ResourceItem) =>
-  it.mod_id != null ? `platform:${it.mod_id}` : `${props.kind}:${it.title}:${it.downurl}`
+const itemKey = (it: ResourceItem) => `${props.kind}:${it.title}:${it.downurl}`
 
 const searchLabel = computed(() => {
   const base = props.kind === 'mod' ? t('browser.searchMods') : t('browser.searchMaps')
-  return `${base}${source.value === 'platform' ? t('browser.platformSuffix') : t('browser.rtsboxSuffix')}`
+  return `${base}${t('browser.rtsboxSuffix')}`
 })
 const emptyLabel = computed(() => (props.kind === 'mod' ? t('browser.emptyMods') : t('browser.emptyMaps')))
 
@@ -116,7 +104,6 @@ const filterActive = computed(
 )
 
 // —— 按钮翻页：上一页 / 下一页，翻页替换当前列表 ——
-/** 平台源返回 total 时可知总页数；0 = 总页数未知（rtsbox 源） */
 const totalPages = ref(0)
 const hasPrev = computed(() => page.value > 1)
 
@@ -129,59 +116,20 @@ const load = async (reset = true) => {
   }
   loading.value = true
   error.value = null
-  notice.value = null
   try {
-    let newItems: ResourceItem[] = []
-    if (source.value === 'platform') {
-      // 平台源：按 kind 过滤（地图页只列平台地图）
-      const kindFilter = props.kind
-      const res = await platformApi.search(keyword.value.trim(), kindFilter, page.value)
-      newItems = (res.items || []).map((it) => ({ ...it, source: 'platform' as const }))
-      if (res.error) {
-        // 平台渠道依赖账号服务；失败只影响本渠道，提示用户切到铁锈盒子
-        error.value = newItems.length > 0 ? null : res.error
-        totalPages.value = 0
-        notice.value = {
-          kind: 'error',
-          text: t('browser.platformOffline'),
-          detail: res.error,
-          action: 'switch-rtsbox',
-        }
-      } else {
-        totalPages.value = (res.total || 0) > 0 ? Math.max(1, Math.ceil((res.total || 0) / pageSize)) : 0
-      }
-    } else {
-      const fn = props.kind === 'mod' ? resourceApi.searchMods : resourceApi.searchMaps
-      // 高级检索展开时深度拉取多页，本地过滤才有足够数据
-      const pages = advancedOpen.value ? DEEP_PAGES : 1
-      const res = await fn(keyword.value.trim(), page.value, pages)
-      newItems = (res.items || []).map((it) => ({ ...it, source: 'rtsbox' as const }))
-      totalPages.value = 0
-      if (res.error) {
-        error.value = res.error
-      } else if (res.fallback_reason) {
-        // 代理不可用但本地直连成功：结果照常可用，只做降级提示
-        notice.value = {
-          kind: 'warn',
-          text: t('browser.fallbackNotice'),
-          detail: t('browser.fallbackReason', { reason: res.fallback_reason }),
-        }
-      }
-    }
-
-    items.value = newItems
-    hasMore.value = newItems.length >= pageSize
+    const fn = props.kind === 'mod' ? resourceApi.searchMods : resourceApi.searchMaps
+    // 高级检索展开时深度拉取多页，本地过滤才有足够数据
+    const pages = advancedOpen.value ? DEEP_PAGES : 1
+    const res = await fn(keyword.value.trim(), page.value, pages)
+    items.value = (res.items || []).map((it) => ({ ...it, source: 'rtsbox' as const }))
+    totalPages.value = 0
+    error.value = res.error || null
+    hasMore.value = items.value.length >= pageSize
   } catch (e: any) {
     error.value = e?.message || t('browser.msg.loadFailed')
   } finally {
     loading.value = false
   }
-}
-
-const switchSource = (s: 'rtsbox' | 'platform') => {
-  if (source.value === s) return
-  source.value = s
-  void load(true)
 }
 
 const goPage = (p: number) => {
@@ -238,82 +186,10 @@ onUnmounted(() => {
   if (unsubInstalled) unsubInstalled()
 })
 
-// —— 上传平台 Mod ——
-const upOpen = ref(false)
-const upTitle = ref('')
-const upKind = ref<'mod' | 'map'>(props.kind)
-const upVersion = ref('')
-const upDesc = ref('')
-const upSaving = ref(false)
-
-const openUpload = () => {
-  upTitle.value = ''
-  upKind.value = props.kind
-  upVersion.value = ''
-  upDesc.value = ''
-  upOpen.value = true
-}
-
-const doUpload = async () => {
-  if (!upTitle.value.trim()) {
-    ElMessage.warning(t('browser.msg.noTitle'))
-    return
-  }
-  upSaving.value = true
-  try {
-    const res = await platformApi.upload(
-      upTitle.value.trim(),
-      upKind.value,
-      upVersion.value.trim(),
-      upDesc.value.trim(),
-    )
-    if (res.ok) {
-      ElMessage.success(t('browser.msg.uploadOk'))
-      upOpen.value = false
-      void load(true)
-    } else {
-      ElMessage.error(res.error || res.detail || t('browser.msg.uploadFailed'))
-    }
-  } catch (e: any) {
-    ElMessage.error(t('browser.msg.uploadFailedErr', { err: e?.message || t('common.unknownError') }))
-  } finally {
-    upSaving.value = false
-  }
-}
 </script>
 
 <template>
   <div class="browser">
-    <!-- 渠道降级 / 不可用提示（醒目样式） -->
-    <div v-if="notice" :class="['browser__notice', `browser__notice--${notice.kind}`]">
-      <span class="browser__notice-icon" aria-hidden="true">
-        <svg viewBox="0 0 16 16" width="15" height="15">
-          <path d="M8 1.6 15.2 14H0.8L8 1.6Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-          <path d="M8 6.2v3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-          <circle cx="8" cy="12" r="0.85" fill="currentColor"/>
-        </svg>
-      </span>
-      <div class="browser__notice-body">
-        <div class="browser__notice-text">{{ notice.text }}</div>
-        <div v-if="notice.detail" class="browser__notice-detail">{{ notice.detail }}</div>
-      </div>
-      <button
-        v-if="notice.action === 'switch-rtsbox'"
-        class="browser__notice-btn"
-        @click="switchSource('rtsbox')"
-      >{{ t('browser.switchToRtsbox') }}</button>
-      <button
-        v-else-if="notice.action === 'retry'"
-        class="browser__notice-btn"
-        @click="load(true)"
-      >{{ t('browser.retryProxy') }}</button>
-      <button class="browser__notice-close" :title="t('common.close')" @click="notice = null">
-        <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
-          <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-        </svg>
-      </button>
-    </div>
-
     <div class="browser__toolbar">
       <el-input
         v-model="keyword"
@@ -338,25 +214,6 @@ const doUpload = async () => {
           <path d="M13 2v3.5h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
         <span>{{ t('browser.refresh') }}</span>
-      </el-button>
-      <div class="browser__source">
-        <button
-          class="browser__source-btn"
-          :class="{ 'browser__source-btn--active': source === 'rtsbox' }"
-          @click="switchSource('rtsbox')"
-        >{{ t('browser.rtsbox') }}</button>
-        <button
-          class="browser__source-btn"
-          :class="{ 'browser__source-btn--active': source === 'platform' }"
-          @click="switchSource('platform')"
-        >{{ t('browser.platform') }}</button>
-      </div>
-      <el-button v-if="source === 'platform'" class="browser__upload" @click="openUpload">
-        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-          <path d="M8 11V3M5 5.5 8 2l3 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M3 11v2h10v-2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-        </svg>
-        <span>{{ t(props.kind === 'mod' ? 'browser.uploadMod' : 'browser.uploadMap') }}</span>
       </el-button>
     </div>
 
@@ -461,50 +318,6 @@ const doUpload = async () => {
       <el-button :disabled="!hasMore || loading" @click="nextPage">{{ t('browser.nextPage') }}</el-button>
     </div>
 
-    <!-- 上传平台 Mod -->
-    <el-dialog
-      v-model="upOpen"
-      :title="t(props.kind === 'mod' ? 'browser.uploadMod' : 'browser.uploadMap') + t('browser.platformSuffix')"
-      width="460px"
-      append-to-body
-      class="up-dialog"
-    >
-      <div class="up-form">
-        <div class="up-row">
-          <label class="up-label">{{ t('browser.upTitle') }}</label>
-          <el-input v-model="upTitle" :placeholder="t('browser.upTitlePh')" maxlength="60" clearable />
-        </div>
-        <div class="up-row">
-          <label class="up-label">{{ t('browser.upKind') }}</label>
-          <el-radio-group v-model="upKind">
-            <el-radio value="mod">{{ t('browser.upKindMod') }}</el-radio>
-            <el-radio value="map">{{ t('browser.upKindMap') }}</el-radio>
-          </el-radio-group>
-        </div>
-        <div class="up-row">
-          <label class="up-label">{{ t('browser.upVersion') }}</label>
-          <el-input v-model="upVersion" :placeholder="t('browser.upVersionPh')" maxlength="30" clearable />
-        </div>
-        <div class="up-row">
-          <label class="up-label">{{ t('browser.upDesc') }}</label>
-          <el-input
-            v-model="upDesc"
-            type="textarea"
-            :rows="3"
-            :placeholder="t('browser.upDescPh')"
-            maxlength="500"
-            show-word-limit
-          />
-        </div>
-        <div class="up-hint">
-          {{ t('browser.upHint') }}
-        </div>
-      </div>
-      <template #footer>
-        <el-button @click="upOpen = false">{{ t('browser.cancel') }}</el-button>
-        <el-button type="primary" :loading="upSaving" @click="doUpload">{{ t('browser.upSubmit') }}</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
@@ -522,75 +335,6 @@ const doUpload = async () => {
   gap: 8px;
   align-items: center;
   flex-shrink: 0;
-}
-
-/* 渠道降级 / 不可用提示条：保留醒目语义（左粗边 + 语义底色） */
-.browser__notice {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  flex-shrink: 0;
-  padding: 10px 14px;
-  border: 1px solid transparent;
-  border-left-width: 4px;
-  border-radius: var(--r-sm);
-}
-.browser__notice--warn {
-  background: var(--warn-bg);
-  border-color: var(--warn-text);
-  border-left-color: var(--warn-text);
-  color: var(--warn-text);
-}
-.browser__notice--error {
-  background: var(--danger-bg);
-  border-color: var(--danger-text);
-  border-left-color: var(--danger-text);
-  color: var(--danger-text);
-}
-.browser__notice-icon {
-  display: inline-flex;
-  flex-shrink: 0;
-}
-.browser__notice-body {
-  flex: 1;
-  min-width: 0;
-}
-.browser__notice-text {
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-.browser__notice-detail {
-  margin-top: 2px;
-  font-size: 11px;
-  opacity: 0.78;
-  overflow-wrap: anywhere;
-}
-.browser__notice-btn {
-  flex-shrink: 0;
-  padding: 5px 12px;
-  font-size: 12px;
-  font-weight: 600;
-  background: transparent;
-  color: inherit;
-  border: 1px solid currentColor;
-  border-radius: var(--r-sm);
-  transition: background-color var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease);
-}
-.browser__notice-btn:hover {
-  background: color-mix(in srgb, currentColor 14%, transparent);
-}
-.browser__notice-close {
-  flex-shrink: 0;
-  display: inline-flex;
-  padding: 2px;
-  background: transparent;
-  border: none;
-  color: inherit;
-  opacity: 0.7;
-}
-.browser__notice-close:hover {
-  opacity: 1;
 }
 
 /* —— 搜索框突出 —— */
@@ -646,72 +390,6 @@ const doUpload = async () => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-
-.browser__upload {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-/* 上传对话框 */
-.up-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.up-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.up-label {
-  font-size: 12px;
-  color: var(--text-3);
-  width: 56px;
-  flex-shrink: 0;
-  text-align: right;
-}
-.up-hint {
-  font-size: 11px;
-  color: var(--text-4);
-  line-height: 1.6;
-  padding: 8px 10px;
-  border: 1px dashed var(--border);
-  background: var(--bg-soft-solid);
-}
-
-/* 数据源切换：分段胶囊 */
-.browser__source {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-full);
-  background: var(--bg-soft-solid);
-  flex-shrink: 0;
-}
-.browser__source-btn {
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-3);
-  font-size: 12px;
-  padding: 6px 14px;
-  border-radius: var(--r-full);
-  cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease),
-    border-color var(--dur-1) var(--ease);
-}
-.browser__source-btn--active {
-  background: var(--selected-tint);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--text);
-  font-weight: 600;
-}
-.browser__source-btn:not(.browser__source-btn--active):hover {
-  background: var(--hover-tint);
-  color: var(--text);
 }
 
 /* 高级检索切换 */

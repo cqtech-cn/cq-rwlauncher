@@ -1,12 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { ElMessage } from 'element-plus'
-import {
-  resourceApi,
-  platformApi,
-  type PlatformModFeedback,
-  type ResourceItem,
-} from '@/api/pywebview'
+import { resourceApi, type ResourceItem } from '@/api/pywebview'
 import { useDownloadsStore, fmt } from '@/stores/downloads'
 import { useToastStore } from '@/stores/toast'
 import { useI18n } from 'vue-i18n'
@@ -49,17 +44,10 @@ const downloadedText = computed(() => {
 
 const status = computed(() => liveState.value?.status ?? 'idle')
 
-const isPlatform = computed(() => props.item.mod_id != null)
-
 const onDownload = async () => {
   if (props.item.installed) return
   try {
-    let res
-    if (isPlatform.value) {
-      res = await platformApi.download(props.item.mod_id!, props.item.title, props.item.kind)
-    } else {
-      res = await resourceApi.download(props.item.kind, props.item.title, props.item.downurl)
-    }
+    const res = await resourceApi.download(props.item.kind, props.item.title, props.item.downurl)
     if (!res.ok) {
       if (res.installed) {
         toast.push(t('resourceCard.msg.alreadyExists'), 'info')
@@ -125,71 +113,6 @@ const onBbsContentClick = (e: MouseEvent) => {
   ElMessage.info(t('resourceCard.msg.externalBlocked'))
 }
 
-// —— 平台 Mod 反馈 ——
-const fbOpen = ref(false)
-const fbItems = ref<PlatformModFeedback[]>([])
-const fbContent = ref('')
-const fbLoading = ref(false)
-const fbSending = ref(false)
-
-const openFeedback = async () => {
-  fbOpen.value = true
-  fbContent.value = ''
-  await loadFeedbacks()
-}
-
-const loadFeedbacks = async () => {
-  if (!props.item.mod_id) return
-  fbLoading.value = true
-  try {
-    const res = await platformApi.feedbacks(props.item.mod_id)
-    if (res.ok && res.data) {
-      fbItems.value = res.data.items || []
-    } else {
-      fbItems.value = []
-      ElMessage.warning(res.error || t('resourceCard.msg.fbLoadFailed'))
-    }
-  } catch (e: any) {
-    fbItems.value = []
-    ElMessage.error(t('resourceCard.msg.fbLoadFailedErr', { err: e?.message || t('common.unknownError') }))
-  } finally {
-    fbLoading.value = false
-  }
-}
-
-const sendFeedback = async () => {
-  if (!props.item.mod_id) return
-  const content = fbContent.value.trim()
-  if (!content) {
-    ElMessage.warning(t('resourceCard.msg.noFbContent'))
-    return
-  }
-  fbSending.value = true
-  try {
-    const res = await platformApi.feedback(props.item.mod_id, content)
-    if (res.ok) {
-      ElMessage.success(t('resourceCard.msg.fbSubmitted'))
-      fbContent.value = ''
-      await loadFeedbacks()
-    } else {
-      ElMessage.error(res.error || res.detail || t('resourceCard.msg.fbSubmitFailed'))
-    }
-  } catch (e: any) {
-    ElMessage.error(t('resourceCard.msg.fbSubmitFailedErr', { err: e?.message || t('common.unknownError') }))
-  } finally {
-    fbSending.value = false
-  }
-}
-
-const fmtSize = (n?: number) => {
-  if (!n) return ''
-  if (n >= 1024 * 1024 * 1024) return (n / 1024 / 1024 / 1024).toFixed(1) + ' GB'
-  if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB'
-  if (n >= 1024) return (n / 1024).toFixed(0) + ' KB'
-  return n + ' B'
-}
-
-const fmtTime = (s?: string) => (s ? s.replace('T', ' ').replace('Z', '') : '')
 </script>
 
 <template>
@@ -220,21 +143,7 @@ const fmtTime = (s?: string) => (s ? s.replace('T', ' ').replace('Z', '') : '')
         <el-tag v-else-if="status === 'failed'" type="danger" size="small">{{ t('resourceCard.failed') }}</el-tag>
         <el-tag v-else-if="status === 'completed'" type="success" size="small">{{ t('resourceCard.completed') }}</el-tag>
         <el-tag v-else type="info" size="small">{{ t('resourceCard.notDownloaded') }}</el-tag>
-        <span v-if="isPlatform" class="res-card__source">{{ t('resourceCard.platform') }}</span>
-        <span v-if="isPlatform && item.uploader" class="res-card__source">
-          {{ t('resourceCard.uploader', { name: item.uploader }) }}
-        </span>
-        <span v-if="isPlatform && item.file_size" class="res-card__source">
-          {{ fmtSize(item.file_size) }}
-        </span>
-        <span v-if="isPlatform && item.downloads != null" class="res-card__source">
-          {{ t('resourceCard.downloads', { count: item.downloads }) }}
-        </span>
         <a v-if="item.bbsurl" class="res-card__bbs" @click.prevent="onOpenBBS">{{ t('resourceCard.viewThread') }}</a>
-        <a v-if="isPlatform" class="res-card__bbs" @click="openFeedback">{{ t('resourceCard.feedback') }}</a>
-      </div>
-      <div v-if="isPlatform && item.description" class="res-card__desc" :title="item.description">
-        {{ item.description }}
       </div>
       <div
         v-if="status === 'downloading' || status === 'extracting'"
@@ -267,41 +176,6 @@ const fmtTime = (s?: string) => (s ? s.replace('T', ' ').replace('Z', '') : '')
         @click="onDownload"
       >{{ item.installed ? t('resourceCard.installed') : t('resourceCard.download') }}</el-button>
     </div>
-
-    <el-dialog
-      v-model="fbOpen"
-      :title="t('resourceCard.feedbackTitle', { title: item.title })"
-      width="480px"
-      append-to-body
-      class="fb-dialog"
-    >
-      <div class="fb-list">
-        <div v-if="fbLoading" class="fb-empty">{{ t('resourceCard.loading') }}</div>
-        <div v-else-if="fbItems.length === 0" class="fb-empty">{{ t('resourceCard.noFeedback') }}</div>
-        <div v-for="f in fbItems" :key="f.id" class="fb-item">
-          <div class="fb-item__head">
-            <span class="fb-item__user">{{ f.username || t('resourceCard.anonymous') }}</span>
-            <span class="fb-item__time">{{ fmtTime(f.created_at) }}</span>
-          </div>
-          <div class="fb-item__content">{{ f.content }}</div>
-        </div>
-      </div>
-      <div class="fb-form">
-        <el-input
-          v-model="fbContent"
-          type="textarea"
-          :rows="3"
-          maxlength="500"
-          show-word-limit
-          :placeholder="t('resourceCard.fbPlaceholder')"
-        />
-        <el-button
-          type="primary"
-          :loading="fbSending"
-          @click="sendFeedback"
-        >{{ t('resourceCard.submit') }}</el-button>
-      </div>
-    </el-dialog>
 
     <el-dialog
       v-model="bbsOpen"
@@ -403,71 +277,6 @@ const fmtTime = (s?: string) => (s ? s.replace('T', ' ').replace('Z', '') : '')
   align-items: center;
   gap: 8px;
   font-size: 12px;
-}
-
-.res-card__source {
-  color: var(--text-4);
-  font-size: 11px;
-}
-
-.res-card__desc {
-  font-size: 11px;
-  color: var(--text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 反馈弹窗 */
-.fb-list {
-  max-height: 240px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.fb-empty {
-  color: var(--text-4);
-  font-size: 12px;
-  padding: 16px 0;
-  text-align: center;
-}
-.fb-item {
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  background: var(--bg-soft-solid);
-  padding: var(--sp-2) var(--sp-3);
-}
-.fb-item__head {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-.fb-item__user {
-  font-size: 12px;
-  color: var(--text);
-  font-weight: 500;
-}
-.fb-item__time {
-  font-size: 11px;
-  color: var(--text-4);
-}
-.fb-item__content {
-  font-size: 12px;
-  color: var(--text-2);
-  word-break: break-all;
-  white-space: pre-wrap;
-}
-.fb-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-items: flex-end;
-}
-.fb-form .el-textarea {
-  width: 100%;
 }
 
 .res-card__bbs {

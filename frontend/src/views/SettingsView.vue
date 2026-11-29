@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { appApi, authApi, configApi, javaApi, windowApi, whenReady } from '@/api/pywebview'
+import { appApi, configApi, javaApi, windowApi, whenReady } from '@/api/pywebview'
+import SaveManager from '@/components/SaveManager.vue'
 import { applyAppearance, sanitizeAppearance, setBackground, clearBackground, type AppearanceState } from '@/stores/appearance'
 import { applyFestivalFromConfig } from '@/stores/festival'
 import { useI18n } from 'vue-i18n'
@@ -69,23 +70,17 @@ const onInstallJre = async () => {
   }
 }
 
-/** 账号服务（服务连接配置） */
-const accountCfg = ref({ base_url: 'http://server.cqfishnet.cn:48117', timeout: 5 })
-const accountState = ref({ reachable: false, version: '', username: '' })
-const savingAccount = ref(false)
-
-// 构建日期由 vite.config.ts 在构建时注入，用于核对前端版本
+// 构建日期：由 vite.config.ts 在构建时注入，用于核对前端版本
 const buildDate = __BUILD_DATE__
 const appVersion = ref('')
 
-/** 左侧边栏分组：下载源/限速/清除缓存/已安装资源已移至「下载」页，
- *  存档管理已移至「账号」页，故障诊断已移至「服务」页 */
+/** 左侧边栏分组：下载源/限速/清除缓存/已安装资源已移至「下载」页 */
 const sections = [
   { id: 'path' },
   { id: 'appearance' },
   { id: 'close' },
   { id: 'java' },
-  { id: 'account' },
+  { id: 'saves' },
 ]
 const activeSection = ref('path')
 
@@ -120,36 +115,6 @@ const load = async () => {
     if (info?.version) appVersion.value = info.version
   } catch {
     // 浏览器开发模式：保持空
-  }
-  try {
-    const st = await authApi.status()
-    accountCfg.value.base_url = st.base_url || 'http://server.cqfishnet.cn:48117'
-    accountCfg.value.timeout = st.timeout || 5
-    accountState.value.username = st.username || ''
-    const h = await authApi.health()
-    accountState.value.reachable = !!h.reachable
-    accountState.value.version = h.version || ''
-  } catch {
-    // 服务离线：保持默认值
-  }
-}
-
-/** 保存账号服务配置（独立于下方统一保存） */
-const onSaveAccount = async () => {
-  savingAccount.value = true
-  try {
-    const res = await authApi.setConfig({
-      base_url: accountCfg.value.base_url.trim(),
-      timeout: Number(accountCfg.value.timeout) || 5,
-    })
-    if (res.ok) {
-      await load()
-      ElMessage.success(t('settings.account.saved'))
-    } else {
-      ElMessage.error(t('settings.account.saveFailed'))
-    }
-  } finally {
-    savingAccount.value = false
   }
 }
 
@@ -425,53 +390,10 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- 账号服务 -->
-      <div v-show="activeSection === 'account'" class="settings__panel settings__panel--account">
-        <div class="settings__title">{{ t('settings.account.title') }}</div>
-        <div class="settings__hint-block">{{ t('settings.account.hint') }}</div>
-
-        <div class="settings__row">
-          <label class="settings__label">{{ t('settings.account.url') }}</label>
-          <el-input v-model="accountCfg.base_url" placeholder="http://server.cqfishnet.cn:48117" />
-        </div>
-
-        <div class="settings__row">
-          <label class="settings__label">{{ t('settings.account.timeout') }}</label>
-          <el-input-number v-model="accountCfg.timeout" :min="1" :max="60" />
-        </div>
-
-        <div class="settings__row">
-          <label class="settings__label">{{ t('settings.account.status') }}</label>
-          <div class="settings__account-status">
-            <span v-if="accountState.reachable" class="ui-badge ui-badge--success">
-              {{ t('settings.account.connected', { version: accountState.version }) }}
-            </span>
-            <span v-else class="ui-badge ui-badge--danger">
-              {{ t('settings.account.offline') }}
-            </span>
-            <span v-if="accountState.username" class="ui-badge ui-badge--success">
-              {{ t('settings.account.loggedIn', { name: accountState.username }) }}
-            </span>
-          </div>
-        </div>
-
-        <div v-if="!accountState.reachable" class="ui-notice ui-notice--danger settings__account-alert">
-          <span class="ui-notice__icon" aria-hidden="true">
-            <svg viewBox="0 0 16 16" width="14" height="14">
-              <path d="M8 1.6 15.2 14H0.8L8 1.6Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
-              <path d="M8 6.2v3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-              <circle cx="8" cy="12" r="0.85" fill="currentColor"/>
-            </svg>
-          </span>
-          <span class="ui-notice__body">{{ t('account.offlineWarn', { url: accountCfg.base_url }) }}</span>
-        </div>
-
-        <div class="settings__row">
-          <label class="settings__label" />
-          <el-button size="small" type="primary" :loading="savingAccount" @click="onSaveAccount">
-            {{ t('settings.account.save') }}
-          </el-button>
-        </div>
+      <!-- 存档管理 -->
+      <div v-show="activeSection === 'saves'" class="settings__panel settings__panel--saves">
+        <div class="settings__title">{{ t('settings.saves.title') }}</div>
+        <SaveManager />
       </div>
 
       <div class="settings__action">
@@ -695,25 +617,6 @@ onUnmounted(() => {
   font-size: 11px;
   line-height: 1.6;
   color: var(--text-4);
-}
-
-/* 账号服务面板 */
-.settings__panel--account .el-input {
-  max-width: 360px;
-}
-.settings__panel--account .el-input-number {
-  max-width: 160px;
-}
-.settings__account-status {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  flex-wrap: wrap;
-}
-
-/* 账号服务不可用：设置页内醒目提示 */
-.settings__account-alert {
-  margin: var(--sp-3) 0 var(--sp-1);
 }
 
 /* Java 运行环境面板 */

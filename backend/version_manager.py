@@ -2,7 +2,7 @@
 
 本模块只负责数据层，不直接发起下载任务：
 
-- 远程清单：从 game_version_list.url（默认 https://cdn.cqfishnet.cn/windows.json）
+- 远程清单：从 game_version_list.url（默认 https://cqrwl.cn-nb1.rains3.com/windows.json）
   拉取游戏版本清单，解析 editions 结构，带 5 分钟内存缓存。
 - 本地安装：多个游戏版本并存于 <游戏安装根>/versions/<版本号>/，
   切换版本只是改变启动器定位的目录，不复制、不覆盖、不互删。

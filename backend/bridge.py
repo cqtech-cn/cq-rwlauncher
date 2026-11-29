@@ -116,90 +116,6 @@ def _version_gt(a: str, b: str) -> bool:
     return ta > tb
 
 
-_ERROR_GUIDES = {
-    "10060": {
-        "title": "连接超时",
-        "desc": "目标主机未在预期时间内响应，通常是服务未启动、网络不通或端口被拦截。",
-        "suggest": "请检查服务是否已启动，确认地址和端口是否正确，再重试；如仍失败，可联系开发者 CQFISH（QQ3981491440）。",
-    },
-    "10061": {
-        "title": "连接被拒绝",
-        "desc": "目标端口没有监听或服务已关闭，常见于服务未启动、端口错误或防火墙拦截。",
-        "suggest": "请确认服务正在运行，检查端口是否正确，以及防火墙/安全软件是否阻止了连接；若仍无法解决，可联系开发者 CQFISH（QQ3981491440）。",
-    },
-    "401": {
-        "title": "未授权",
-        "desc": "请求缺少有效凭据，或登录状态已过期。",
-        "suggest": "请重新登录账号，检查 Token 是否失效；必要时退出重进或联系开发者 CQFISH（QQ3981491440）。",
-    },
-    "402": {
-        "title": "需要付费 / 访问受限",
-        "desc": "该资源或功能要求付费、授权或平台资格。",
-        "suggest": "请确认当前账号是否具备访问权限；若为功能受限，请先检查账号状态或联系开发者 CQFISH（QQ3981491440）。",
-    },
-    "403": {
-        "title": "禁止访问",
-        "desc": "当前请求被服务器拒绝，通常是权限不足、IP 被限制或访问策略拦截。",
-        "suggest": "请确认是否使用了正确账号、正确地址和权限；如遇到访问限制，可稍后重试或联系开发者 CQFISH（QQ3981491440）。",
-    },
-    "404": {
-        "title": "未找到资源",
-        "desc": "请求的路径或资源不存在，可能是 URL 错误、服务版本不一致或服务未发布。",
-        "suggest": "请检查 URL、接口地址和版本是否匹配；若确认配置正确，可联系开发者 CQFISH（QQ3981491440）排查服务端状态。",
-    },
-    "429": {
-        "title": "请求过于频繁",
-        "desc": "当前访问被限流，通常是短时间内触发了过多请求。",
-        "suggest": "请稍后再试，降低刷新频率；如果是自动重试造成，请稍作延迟后重试，必要时联系开发者 CQFISH（QQ3981491440）。",
-    },
-    "500": {
-        "title": "服务器内部错误",
-        "desc": "服务端发生了未处理异常，通常与后端代码或配置有关。",
-        "suggest": "请重试一次；若持续出现，请联系开发者 CQFISH（QQ3981491440）并附上完整报错日志。",
-    },
-    "502": {
-        "title": "网关错误",
-        "desc": "上游服务异常或代理中间层返回了错误响应。",
-        "suggest": "请稍后重试，确认后端服务是否正常；如持续失败，可联系开发者 CQFISH（QQ3981491440）。",
-    },
-    "503": {
-        "title": "服务暂不可用",
-        "desc": "目标服务当前正忙、重启中或临时不可用。",
-        "suggest": "请稍后重试，确认服务是否正在维护；必要时联系开发者 CQFISH（QQ3981491440）。",
-    },
-    "504": {
-        "title": "网关超时",
-        "desc": "请求在服务端或上游处理超时，常见于后端响应过慢或网络不稳定。",
-        "suggest": "请稍后重试，检查网络和服务状态；如果持续超时，可联系开发者 CQFISH（QQ3981491440）。",
-    },
-}
-
-
-def _decorate_error(raw_error: Any) -> str:
-    """给原始错误字符串前追加状态码说明与处理建议。"""
-    if raw_error is None:
-        return ""
-    text = str(raw_error).strip()
-    if not text:
-        return ""
-    if "当前您遇到了" in text:
-        return text
-
-    match = re.search(r"(?:HTTP\s*|状态码\s*[:=]?\s*|code\s*[:=]?\s*)(\d{3,5})", text, re.IGNORECASE)
-    code = match.group(1) if match else None
-    if not code:
-        code = next((k for k in _ERROR_GUIDES if k in text), None)
-
-    if not code or code not in _ERROR_GUIDES:
-        return text
-
-    guide = _ERROR_GUIDES[code]
-    return (
-        f"当前您遇到了 {code} 状态码，这代表出现了 {guide['title']}：{guide['desc']} "
-        f"建议您：{guide['suggest']} 原始响应：{text}"
-    )
-
-
 class Bridge:
     """暴露给前端的全部方法（pywebview js_api）。"""
 
@@ -222,18 +138,14 @@ class Bridge:
             game_root=Path(self._config["game_install_path"]),
         )
         self._launcher = self._build_launcher()
-        # 游戏进程退出监听（仅用于游戏退出后自动云备份，不再做异常告警）
-        self._monitor = GameMonitor(
-            self._launcher, on_exit=self._auto_backup_after_game
-        )
-
+        # 游戏进程退出监听（仅用于运行状态判断）
+        self._monitor = GameMonitor(self._launcher)
 
         # 资源 -> 已安装文件夹集合（按 title 哈希缓存）
         self._installed_mods_cache: Optional[set[str]] = None
         self._installed_maps_cache: Optional[set[str]] = None
         self._cache_lock = threading.Lock()
-        # 下载历史登记：task_id -> {kind, title, folder, url, time}
-        # 下载成功后才落盘到 history 文件，作为云端备份的 URL 清单来源
+        # 下载中的资源元数据：task_id -> {kind, title, folder, url, time}
         self._pending_history: dict[str, dict] = {}
         self._history_lock = threading.Lock()
 
@@ -386,13 +298,8 @@ class Bridge:
             self._installed_mods_cache = None
             self._installed_maps_cache = None
             # 监听器绑定旧 launcher，重建（游戏未运行时停止即可）。
-            # 必须与 __init__ 一致带上 on_exit：否则改过游戏路径的用户
-            # "游戏退出自动备份"会静默失效。
             self._monitor.stop()
-            self._monitor = GameMonitor(
-                self._launcher,
-                on_exit=self._auto_backup_after_game,
-            )
+            self._monitor = GameMonitor(self._launcher)
 
     def set_close_behavior(self, behavior: str) -> None:
         """记录用户的关闭行为选择。"""
@@ -1001,6 +908,138 @@ class Bridge:
         return run_diagnosis(self._launcher, self._config)
 
     # ==========================================================
+    #  本地状态
+    # ==========================================================
+
+    def _local_status_path(self) -> Path:
+        base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
+        return base / "data" / "local_status_events.json"
+
+    def _load_local_status_log(self) -> dict:
+        try:
+            data = json.loads(self._local_status_path().read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {
+                    "last": data.get("last") if isinstance(data.get("last"), dict) else {},
+                    "events": data.get("events") if isinstance(data.get("events"), list) else [],
+                }
+        except Exception:
+            pass
+        return {"last": {}, "events": []}
+
+    def _save_local_status_log(self, log: dict) -> None:
+        try:
+            p = self._local_status_path()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError as e:
+            logger.warning("保存本地状态事件失败：%s", e)
+
+    @staticmethod
+    def _probe_local_url(url: str, timeout: float = 5) -> tuple[str, str, Optional[int]]:
+        """探测 URL 可达性，返回 (状态, 说明, 延迟毫秒)。"""
+        import urllib.error
+        import urllib.request
+
+        if not url:
+            return "warn", "未配置地址", None
+        started = time.perf_counter()
+        req = urllib.request.Request(url, headers={"User-Agent": "LauncherStatus/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout):
+                latency = int((time.perf_counter() - started) * 1000)
+                return "normal", "访问正常", latency
+        except urllib.error.HTTPError as e:
+            latency = int((time.perf_counter() - started) * 1000)
+            return "down", f"HTTP {e.code}", latency
+        except Exception as e:  # noqa: BLE001
+            return "down", str(e)[:160], None
+
+    def get_local_status(self) -> dict:
+        """本机状态快照，并记录状态变化事件。"""
+        services: list[dict] = []
+
+        try:
+            game = self.get_game_status()
+            if game.get("exists") and game.get("launchable"):
+                services.append({"key": "game", "name": "游戏文件", "status": "normal", "detail": game.get("game_dir") or game.get("path") or ""})
+            elif game.get("exists"):
+                services.append({"key": "game", "name": "游戏文件", "status": "warn", "detail": "游戏文件不完整，缺少可启动目标"})
+            else:
+                services.append({"key": "game", "name": "游戏文件", "status": "down", "detail": "未安装游戏"})
+        except Exception as e:  # noqa: BLE001
+            services.append({"key": "game", "name": "游戏文件", "status": "down", "detail": str(e)[:160]})
+
+        try:
+            jre = self.java_status()
+            if not jre.get("has_jar"):
+                services.append({"key": "java", "name": "Java 运行环境", "status": "normal", "detail": "当前使用原生版，无需 Java"})
+            elif jre.get("needs_install"):
+                services.append({"key": "java", "name": "Java 运行环境", "status": "warn", "detail": jre.get("reason") or "Java 运行环境未就绪"})
+            else:
+                services.append({"key": "java", "name": "Java 运行环境", "status": "normal", "detail": f"Java {jre.get('java_major') or '?'}"})
+        except Exception as e:  # noqa: BLE001
+            services.append({"key": "java", "name": "Java 运行环境", "status": "warn", "detail": str(e)[:160]})
+
+        try:
+            root = self._launcher.game_root
+            if not root or not root.is_dir():
+                root = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
+            usage = shutil.disk_usage(root)
+            free_gb = usage.free / (1024 ** 3)
+            status = "normal" if free_gb >= 5 else "warn" if free_gb >= 1 else "down"
+            services.append({"key": "disk", "name": "磁盘空间", "status": status, "detail": f"可用 {free_gb:.1f} GB"})
+        except OSError as e:
+            services.append({"key": "disk", "name": "磁盘空间", "status": "warn", "detail": str(e)[:160]})
+
+        gv = self._config.get("game_version_list") or {}
+        manifest_url = str(gv.get("url") or "")
+        st, detail, latency = self._probe_local_url(manifest_url, float(gv.get("timeout") or 5))
+        services.append({"key": "manifest", "name": "版本清单", "status": st, "detail": detail, "latency_ms": latency})
+
+        st, detail, latency = self._probe_local_url("https://www.rtsbox.cn/", 5)
+        services.append({"key": "rtsbox", "name": "末忆铁锈盒子", "status": st, "detail": detail, "latency_ms": latency})
+
+        try:
+            frp = self.get_frp_status().get("status") or {}
+            if frp.get("running"):
+                services.append({"key": "frp", "name": "FRP 内网穿透", "status": "normal", "detail": f"运行中，PID {frp.get('pid')}"})
+            elif frp.get("installed"):
+                enabled = bool((self._config.get("frp") or {}).get("enabled"))
+                services.append({"key": "frp", "name": "FRP 内网穿透", "status": "warn" if enabled else "normal", "detail": "已安装，未运行" if enabled else "未启用"})
+            else:
+                services.append({"key": "frp", "name": "FRP 内网穿透", "status": "warn", "detail": "未安装 frpc"})
+        except Exception as e:  # noqa: BLE001
+            services.append({"key": "frp", "name": "FRP 内网穿透", "status": "warn", "detail": str(e)[:160]})
+
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        log = self._load_local_status_log()
+        last = log.get("last") or {}
+        events = log.get("events") or []
+        if not last and not events:
+            events.append({"service": "本地监测", "level": "normal", "detail": "本地状态监测已启动", "time": now})
+        for svc in services:
+            key = svc["key"]
+            prev = last.get(key)
+            if prev == svc["status"]:
+                continue
+            level = "normal" if svc["status"] == "normal" else "warn" if svc["status"] == "warn" else "down"
+            events.append({
+                "service": svc["name"],
+                "level": level,
+                "detail": svc.get("detail") or "",
+                "time": now,
+            })
+        log = {"last": {s["key"]: s["status"] for s in services}, "events": events[-200:]}
+        self._save_local_status_log(log)
+        return {
+            "ok": True,
+            "checked_at": now,
+            "services": services,
+            "events": list(reversed(log["events"])),
+        }
+
+    # ==========================================================
     #  存档管理
     # ==========================================================
 
@@ -1223,45 +1262,14 @@ class Bridge:
             return {"ok": False, "error": "原贴加载失败"}
 
     def _search(self, kind: str, keyword: str, page: int, pages: int) -> dict:
-        """搜索资源。优先走配套服务代理（缓存+降级），失败回退本地直连。
-
-        注意：代理不可用不等于搜索失败。只要本地 rtsbox 直连取到数据，
-        就照常返回结果，代理失败原因只放进 fallback_reason 供前端提示。
-        这样账号服务不可用时，「铁锈盒子」渠道依旧可以搜索并下载模组。
-        """
+        """直连末忆铁锈盒子搜索资源。"""
         pages = max(1, min(10, int(pages or 1)))
         items: list[dict] = []
         error: Optional[str] = None
-        fallback_reason: Optional[str] = None
-        via = "local"
-
-        proxy = bool(self._config.get("rtsbox_proxy_enabled", True))
-        if proxy:
-            try:
-                import urllib.parse
-                qs = urllib.parse.urlencode({
-                    "kind": kind, "keyword": keyword,
-                    "page": int(page), "pages": pages,
-                })
-                data = self._account_request("GET", f"/api/rtsbox/search?{qs}")
-            except Exception as e:  # noqa: BLE001
-                data = {"ok": False, "error": f"代理请求异常：{e}"}
-            if data.get("ok"):
-                items = list(data.get("items") or [])
-                via = "proxy"
-                # 代理成功但一条都没有时，才把它的提示当错误展示
-                error = None if items else data.get("error")
-            else:
-                fallback_reason = str(data.get("error") or "代理不可用")
-                logger.info("rtsbox 代理不可用，回退本地直连：%s", fallback_reason)
-
-        if via != "proxy":
-            try:
-                items = self._search_local(kind, keyword, page, pages)
-                error = None
-            except RtsboxAPIError as e2:
-                error = str(e2)
-                items = []
+        try:
+            items = self._search_local(kind, keyword, page, pages)
+        except RtsboxAPIError as e:
+            error = str(e)
 
         cache = self._installed_cache(kind)
         enriched: list[dict] = []
@@ -1273,12 +1281,7 @@ class Bridge:
             it["installed"] = folder in cache
             it["version"] = _extract_version(it.get("title", ""))
             enriched.append(it)
-        return {
-            "items": enriched,
-            "error": error,
-            "via": via,
-            "fallback_reason": fallback_reason,
-        }
+        return {"items": enriched, "error": error}
 
     def _search_local(self, kind: str, keyword: str, page: int, pages: int) -> list[dict]:
         """本地直连 rtsbox 搜索并聚合多页去重；失败抛 RtsboxAPIError。"""
@@ -1303,93 +1306,6 @@ class Bridge:
         """已安装的模组 / 地图文件夹名列表。"""
         cache = self._installed_cache(kind)
         return sorted(cache)
-
-    # ==========================================================
-    #  模组分享同步码 / 房间（配套服务）
-    # ==========================================================
-
-    def share_code_create(self, mods: list, ttl_hours: int = 0) -> dict:
-        """生成模组分享同步码（匿名，绑定 mod 元数据，不传文件）。"""
-        ttl = int(ttl_hours or 0)
-        if ttl <= 0:
-            ttl = int(self._config.get("share_code_ttl_hours", 168))
-        if not isinstance(mods, list) or not mods:
-            return {"ok": False, "error": "没有可分享的模组"}
-        payload: list[dict] = []
-        for m in mods:
-            if not isinstance(m, dict):
-                continue
-            title = str(m.get("title") or "")[:120]
-            url = str(m.get("url") or m.get("downurl") or "")[:1024]
-            kind = "map" if m.get("kind") == "map" else "mod"
-            if title and url:
-                payload.append({"title": title, "url": url, "kind": kind})
-        if not payload:
-            return {"ok": False, "error": "模组清单为空"}
-        return self._account_request(
-            "POST", "/api/shareCodes", {"mods": payload, "ttl_hours": ttl}
-        )
-
-    def share_code_resolve(self, code: str) -> dict:
-        """凭 6 位同步码取回模组列表。"""
-        code = (code or "").strip().upper()
-        if len(code) != 6:
-            return {"ok": False, "error": "分享码格式不正确（应为 6 位）"}
-        return self._account_request("GET", f"/api/shareCodes/{code}")
-
-    def share_code_delete(self, code: str) -> dict:
-        """删除分享码。"""
-        code = (code or "").strip().upper()
-        return self._account_request("DELETE", f"/api/shareCodes/{code}")
-
-    def room_list(self, status: str = "open") -> dict:
-        """房间列表（配套服务从 RW-HPS 集成，含绑定的分享码）。"""
-        status = status if status in ("open", "closed") else "open"
-        return self._account_request("GET", f"/api/rooms?status={status}")
-
-    def room_bind_share(self, room_id: str, share_code: str) -> dict:
-        """房主给房间绑定分享码。"""
-        code = (share_code or "").strip().upper()
-        return self._account_request(
-            "POST", f"/api/rooms/{room_id}/bind", {"share_code": code}
-        )
-
-    def room_sync_mods(self, room_id: str) -> dict:
-        """一键同步房间模组：取房间分享码 → 解析 → 逐个加入下载队列。"""
-        data = self._account_request("GET", "/api/rooms?status=open")
-        if not data.get("ok"):
-            return {"ok": False, "error": data.get("error", "无法获取房间列表")}
-        room = next(
-            (r for r in data.get("items", []) if r.get("room_id") == room_id), None
-        )
-        if room is None:
-            return {"ok": False, "error": "房间不存在"}
-        code = (room.get("share_code") or "").strip()
-        if not code:
-            return {"ok": False, "error": "该房间未绑定模组分享码"}
-        resolved = self._account_request("GET", f"/api/shareCodes/{code}")
-        if not resolved.get("ok"):
-            return {"ok": False, "error": resolved.get("error", "分享码无效")}
-        mods = resolved.get("mods") or []
-        if not mods:
-            return {"ok": False, "error": "分享码中没有模组"}
-        results: list[dict] = []
-        queued = 0
-        for m in mods:
-            title = str(m.get("title") or "")
-            url = str(m.get("url") or m.get("downurl") or "")
-            kind = "map" if m.get("kind") == "map" else "mod"
-            if not title or not url:
-                results.append({"title": title, "ok": False, "error": "缺少标题或下载链接"})
-                continue
-            res = self.download_resource(kind, title, url)
-            results.append({
-                "title": title, "ok": bool(res.get("ok")),
-                "error": res.get("error"), "installed": bool(res.get("installed")),
-            })
-            if res.get("ok"):
-                queued += 1
-        return {"ok": True, "queued": queued, "total": len(mods), "results": results}
 
     def clear_game_cache(self, targets: list[str]) -> dict:
         """一键清除游戏缓存。
@@ -1584,570 +1500,7 @@ class Bridge:
         return self._downloader.list_active()
 
     # ==========================================================
-    #  云端账号服务（登录注册 + 玩家数据备份）
-    # ==========================================================
-
-    def _account_cfg(self) -> dict:
-        """读取 account 配置段。"""
-        return self._config.get("account") or {}
-
-    def _account_request(self, method: str, path: str, payload: dict = None) -> dict:
-        """向账号服务发 HTTP 请求，统一解析 JSON 与错误。"""
-        import json
-        import urllib.error
-        import urllib.request
-
-        cfg = self._account_cfg()
-        base = (cfg.get("base_url") or "http://127.0.0.1:4123").rstrip("/")
-        token = cfg.get("token") or ""
-        headers = {"Content-Type": "application/json"}
-        if token:
-            headers["Authorization"] = "Bearer " + token
-        data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        req = urllib.request.Request(url=base + path, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=float(cfg.get("timeout") or 5)) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            try:
-                payload = json.loads(e.read().decode("utf-8"))
-                if isinstance(payload, dict) and payload.get("error"):
-                    payload["error"] = _decorate_error(payload["error"])
-                    if payload.get("detail"):
-                        payload["detail"] = _decorate_error(payload["detail"])
-                    return payload
-                return {"ok": False, "error": _decorate_error(f"账号服务返回 HTTP {e.code}")}
-            except Exception:
-                return {"ok": False, "error": _decorate_error(f"账号服务返回 HTTP {e.code}")}
-        except Exception as e:
-            return {"ok": False, "error": _decorate_error(f"无法连接账号服务: {e}")}
-
-    def get_account_status(self) -> dict:
-        """账号配置与登录态（本地视角）。"""
-        cfg = self._account_cfg()
-        return {
-            "ok": True,
-            "base_url": cfg.get("base_url", "http://127.0.0.1:4123"),
-            "timeout": cfg.get("timeout", 5),
-            "username": cfg.get("username", ""),
-        }
-
-    def set_account_config(self, *, base_url: str = None, timeout: float = None) -> dict:
-        """更新账号服务地址 / 超时。"""
-        cfg = self._account_cfg()
-        if base_url is not None:
-            cfg["base_url"] = str(base_url).strip().rstrip("/")
-        if timeout is not None:
-            cfg["timeout"] = float(timeout)
-        self._config.set("account", cfg)
-        return self.get_account_status()
-
-    def account_health(self) -> dict:
-        """探测账号服务可达性。"""
-        data = self._account_request("GET", "/api/health")
-        if data.get("ok"):
-            return {
-                "ok": True,
-                "reachable": True,
-                "service": data.get("service", ""),
-                "version": data.get("version", ""),
-                "users_total": data.get("users_total", 0),
-            }
-        return {"ok": False, "reachable": False, "error": data.get("error", "服务不可达")}
-
-    def account_captcha(self) -> dict:
-        """获取人机验证码（算术题；image 非空时前端展示图片）。"""
-        return self._account_request("GET", "/api/auth/captcha")
-
-    def account_register(
-        self,
-        username: str,
-        password: str,
-        captcha_id: str = "",
-        captcha_answer: str = "",
-        phone: str = "",
-        email: str = "",
-    ) -> dict:
-        """注册账号：手机号 / 电子邮箱至少填写一项（仅记录不验证），需通过人机验证。成功即自动登录。"""
-        data = self._account_request(
-            "POST",
-            "/api/auth/register",
-            {
-                "username": username,
-                "password": password,
-                "captcha_id": captcha_id,
-                "captcha_answer": captcha_answer,
-                "phone": phone,
-                "email": email,
-            },
-        )
-        if data.get("ok"):
-            cfg = self._account_cfg()
-            cfg["username"] = data.get("username", username)
-            cfg["token"] = data.get("token", "")
-            self._config.set("account", cfg)
-        return data
-
-    def account_login(self, username: str, password: str, captcha_id: str = "", captcha_answer: str = "") -> dict:
-        """登录账号：人机验证 + 校验密码并保存会话 token。"""
-        data = self._account_request(
-            "POST",
-            "/api/auth/login",
-            {
-                "username": username,
-                "password": password,
-                "captcha_id": captcha_id,
-                "captcha_answer": captcha_answer,
-            },
-        )
-        if data.get("ok"):
-            cfg = self._account_cfg()
-            cfg["username"] = data.get("username", username)
-            cfg["token"] = data.get("token", "")
-            self._config.set("account", cfg)
-        return data
-
-    def account_logout(self) -> dict:
-        """登出账号：本地会话立即失效。"""
-        self._account_request("POST", "/api/auth/logout")
-        cfg = self._account_cfg()
-        cfg["username"] = ""
-        cfg["token"] = ""
-        self._config.set("account", cfg)
-        return {"ok": True}
-
-    def account_me(self) -> dict:
-        """当前登录账号信息（服务端校验）。"""
-        return self._account_request("GET", "/api/auth/me")
-
-    def account_profile_upload(self, preferences_xml: str = "", mods: list = None) -> dict:
-        """上传玩家数据备份：身份文件 + 模组下载 URL 清单（存档不上传）。"""
-        return self._account_request(
-            "PUT", "/api/profile", {"preferences_xml": preferences_xml, "mods": mods or []}
-        )
-
-    def account_profile_pull(self) -> dict:
-        """拉取玩家数据备份。"""
-        return self._account_request("GET", "/api/profile")
-
-    # ---- 玩家数据自动备份：身份文件 + 模组 URL 清单 ----
-
-    def _history_path(self) -> Path:
-        """下载历史文件（与 config.json 同目录的 data 文件夹）。"""
-        base = Path(__file__).resolve().parent.parent
-        if getattr(sys, "frozen", False):
-            base = Path(sys.executable).parent
-        return base / "data" / "resource_history.json"
-
-    def _load_history(self) -> list[dict]:
-        """读取下载历史（{kind,title,folder,url,time} 列表）。"""
-        try:
-            data = json.loads(self._history_path().read_text(encoding="utf-8"))
-            items = data.get("items", []) if isinstance(data, dict) else []
-            return [i for i in items if isinstance(i, dict)]
-        except Exception:
-            return []
-
-    def _save_history(self, item: dict) -> None:
-        """写入一条下载历史；同 kind + folder 覆盖旧记录。"""
-        with self._history_lock:
-            items = [i for i in self._load_history()
-                     if not (i.get("kind") == item.get("kind") and i.get("folder") == item.get("folder"))]
-            items.append(item)
-            try:
-                p = self._history_path()
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(json.dumps({"items": items}, ensure_ascii=False, indent=2), encoding="utf-8")
-            except OSError as e:
-                logger.warning("保存下载历史失败：%s", e)
-
-    def _find_preferences(self) -> Optional[Path]:
-        """定位游戏身份文件 preferences.xml（游客号 + 昵称）。"""
-        for d in game_data_dirs(self._launcher.game_root):
-            p = d / "preferences.xml"
-            if p.is_file():
-                return p
-        return None
-
-    def _restore_preferences_path(self) -> Path:
-        """恢复身份文件的写入位置：已有则原位覆盖，否则写我的文档标准位置。"""
-        existing = self._find_preferences()
-        if existing is not None:
-            return existing
-        return Path.home() / "Documents" / "Rusted Warfare" / "preferences.xml"
-
-    def _installed_resources(self) -> list[dict]:
-        """已下载且文件仍在本机的模组 / 地图清单（{title, url, kind}）。
-
-        只含启动器下载过、且文件仍在本机的记录；
-        手动放入的本地资源（无 URL）不参与。
-        """
-        mods: list[dict] = []
-        for item in self._load_history():
-            kind = item.get("kind", "mod")
-            folder = item.get("folder", "")
-            url = item.get("url", "")
-            if kind not in ("mod", "map") or not folder or not url:
-                continue
-            ext = ".rwmod" if kind == "mod" else ".tmx"
-            target = self._resource_root(kind) / f"{folder}{ext}"
-            legacy = self._resource_root(kind) / folder
-            if not (target.is_file() or legacy.is_dir()):
-                continue  # 文件已被清除 / 手动删除，不参与分享
-            mods.append({"title": item.get("title", folder), "url": url, "kind": kind})
-        return mods
-
-    def resource_local_installed(self) -> dict:
-        """本地已下载的模组 / 地图清单，供前端生成分享同步码。"""
-        return {"ok": True, "items": self._installed_resources()}
-
-    def _backup_payload(self) -> dict:
-        """组装备份数据：身份文件全文 + 已安装资源的下载 URL 清单。
-
-        只含启动器下载过、且文件仍在本机的模组 / 地图 URL；
-        手动放入的本地资源（无 URL）不会出现在备份里。
-        """
-        preferences_xml = ""
-        pref = self._find_preferences()
-        if pref is not None:
-            try:
-                preferences_xml = pref.read_text(encoding="utf-8", errors="ignore")
-            except OSError as e:
-                logger.warning("读取身份文件失败：%s", e)
-        return {"preferences_xml": preferences_xml, "mods": self._installed_resources()}
-
-    def _local_backup_path(self) -> Path:
-        """本地离线备份文件（云端不可用时自动降级写入）。"""
-        base = Path(__file__).resolve().parent.parent
-        if getattr(sys, "frozen", False):
-            base = Path(sys.executable).parent
-        return base / "data" / "local_backup.json"
-
-    def _load_local_backup(self) -> dict:
-        """读取本地离线备份。"""
-        try:
-            data = json.loads(self._local_backup_path().read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except Exception:
-            return {}
-
-    def _save_local_backup(self, payload: dict) -> None:
-        """写入本地离线备份（含备份时间，不校验登录注册）。"""
-        try:
-            p = self._local_backup_path()
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(
-                json.dumps(
-                    {
-                        "source": "local",
-                        "backed_up_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                        **payload,
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
-        except OSError as e:
-            logger.warning("保存本地备份失败：%s", e)
-
-    def account_backup_status(self) -> dict:
-        """备份状态：身份文件 / 可备份资源 / 上次备份时间 / 当前模式。"""
-        cfg = self._account_cfg()
-        payload = self._backup_payload()
-        local = self._load_local_backup()
-        mode = "cloud" if cfg.get("token") else (
-            "local" if local.get("preferences_xml") or local.get("mods") else "none"
-        )
-        return {
-            "ok": True,
-            "logged_in": bool(cfg.get("token")),
-            "mode": mode,
-            "auto_enabled": bool(self._config.get("account_backup_enabled", True)),
-            "preferences_path": str(pref) if (pref := self._find_preferences()) else "",
-            "preferences_exists": self._find_preferences() is not None,
-            "backup_mods": len(payload["mods"]),
-            "installed_mods": len(self.list_installed("mod")),
-            "installed_maps": len(self.list_installed("map")),
-            "last_backup_at": cfg.get("last_backup_at", "") or local.get("backed_up_at", ""),
-        }
-
-    def account_backup_now(self) -> dict:
-        """立即备份：云端优先；云端不可用 / 未登录时自动降级为本地离线备份。
-
-        本地备份不校验登录注册，内容与云端一致（身份文件 + 模组 URL 清单）。
-        """
-        cfg = self._account_cfg()
-        payload = self._backup_payload()
-
-        if cfg.get("token"):
-            data = self._account_request("PUT", "/api/profile", payload)
-            if data.get("ok"):
-                cfg["last_backup_at"] = data.get("updated_at", "")
-                self._config.set("account", cfg)
-                data["mode"] = "cloud"
-                data["mods"] = len(payload["mods"])
-                return data
-            logger.warning("云端备份不可用（%s），自动降级为本地备份", data.get("error"))
-
-        self._save_local_backup(payload)
-        return {
-            "ok": True,
-            "mode": "local",
-            "mods": len(payload["mods"]),
-            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        }
-
-    def account_restore(self) -> dict:
-        """恢复数据：云端优先；云端不可用 / 未登录时降级读取本地备份。"""
-        cfg = self._account_cfg()
-
-        if cfg.get("token"):
-            data = self._account_request("GET", "/api/profile")
-            if data.get("ok"):
-                return self._apply_restore(data, "cloud")
-            logger.warning("云端恢复不可用（%s），尝试本地备份", data.get("error"))
-        else:
-            data = None
-
-        local = self._load_local_backup()
-        if not local.get("preferences_xml") and not local.get("mods"):
-            return {"ok": False, "error": "云端不可用且本机无备份，无法恢复"}
-        return self._apply_restore(local, "local")
-
-    def _apply_restore(self, data: dict, mode: str) -> dict:
-        """按备份内容写回身份文件，并返回模组清单（云端 / 本地共用）。"""
-        restored = {"preferences": False, "preferences_path": ""}
-        xml = data.get("preferences_xml", "") or ""
-        if xml:
-            try:
-                target = self._restore_preferences_path()
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(xml, encoding="utf-8")
-                restored = {"preferences": True, "preferences_path": str(target)}
-            except OSError as e:
-                return {"ok": False, "error": f"写回身份文件失败：{e}"}
-        result = dict(data)
-        result.setdefault("ok", True)
-        result["restored"] = restored
-        result["mode"] = mode
-        return result
-
-    def _auto_backup_after_game(self) -> None:
-        """游戏进程退出后的自动备份。
-
-        不校验登录注册：云端可用走云端，云端不可用 / 未登录自动降级为
-        本地离线备份，后台静默执行。
-        """
-        if not bool(self._config.get("account_backup_enabled", True)):
-            return
-
-        def _run() -> None:
-            try:
-                res = self.account_backup_now()
-                logger.info("游戏退出自动备份结果：mode=%s ok=%s", res.get("mode"), res.get("ok"))
-            except Exception:
-                logger.exception("游戏退出自动备份失败")
-
-        threading.Thread(target=_run, daemon=True, name="auto-backup").start()
-
-    # ==========================================================
-    #  平台 Mod 与状态（配套服务：账号 + 模组 + 状态同 IP）
-    # ==========================================================
-
-    def _platform_base(self) -> str:
-        """配套服务地址（与账号服务同源，一个 IP 下按 URL 区分功能）。"""
-        cfg = self._account_cfg()
-        return str(cfg.get("base_url") or "http://127.0.0.1:4123").rstrip("/")
-
-    def get_platform_status(self) -> dict:
-        """拉取状态页总数据（公网服务探测 + 本机资源 + 事件）。"""
-        data = self._account_request("GET", "/api/status")
-        if data.get("ok") is False and "error" in data:
-            return data
-        return {"ok": True, "data": data}
-
-    def search_platform_mods(self, keyword: str = "", kind: str = "", page: int = 1) -> dict:
-        """搜索平台自有 Mod / 地图（数据源 2，与 rtsbox 并列）。
-
-        返回结构与 rtsbox 搜索结果对齐，条目额外带 mod_id 供下载使用。
-        """
-        import urllib.parse
-
-        page = max(1, int(page or 1))
-        kw = urllib.parse.quote((keyword or "").strip())
-        path = f"/api/modsList?keyword={kw}&kind={kind}&page={page}&page_size=20"
-        data = self._account_request("GET", path)
-        if data.get("ok") is False and "error" in data:
-            return {"items": [], "total": 0, "error": data.get("error")}
-
-        items = data.get("items") or []
-        cache = self._installed_cache(kind or "mod")
-        enriched: list[dict] = []
-        for it in items:
-            title = it.get("title", "untitled")
-            folder = _sanitize_folder_name(title)
-            enriched.append({
-                "mod_id": it.get("id"),
-                "title": title,
-                "kind": it.get("kind") or kind,
-                "version": it.get("version") or _extract_version(title),
-                "description": it.get("description", ""),
-                "uploader": it.get("uploader", ""),
-                "file_size": it.get("file_size", 0),
-                "downloads": it.get("downloads", 0),
-                "folder": folder,
-                "installed": folder in cache,
-                "created_at": it.get("created_at", ""),
-            })
-        return {"items": enriched, "total": data.get("total", len(items)), "error": None}
-
-    def platform_mod_download(self, mod_id: int, title: str, kind: str = "mod") -> dict:
-        """下载平台 Mod（.rwmod 格式，复用下载管理器：进度 / 限速 / 格式校验）。
-
-        与 rtsbox 资源下载的区别：平台地图同样是 .rwmod 单文件，
-        不按 .tmx 校验；下载计数由服务端累计。
-        """
-        if kind not in ("mod", "map"):
-            return {"ok": False, "error": "未知资源类型"}
-        try:
-            mod_id = int(mod_id)
-        except (ValueError, TypeError):
-            return {"ok": False, "error": "模组 ID 无效"}
-        if not title:
-            return {"ok": False, "error": "缺少模组标题"}
-
-        folder = _sanitize_folder_name(title)
-        ext = ".rwmod"
-        target_file = self._resource_root(kind) / f"{folder}{ext}"
-        legacy_dir = self._resource_root(kind) / folder
-        if target_file.exists() or legacy_dir.is_dir():
-            return {"ok": False, "error": f"已存在：{folder}", "installed": True}
-
-        url = f"{self._platform_base()}/api/modsDownload?mod_id={mod_id}"
-        logger.info("开始下载平台%s：%s -> %s", kind, title, target_file)
-        limit_kbps = float(self._config.get("download_speed_limit_kbps") or 0.0)
-        tmp_zip = self._tmp_dir() / f"{folder}.tmp"
-
-        digest = hashlib.md5(f"platform:{kind}:{mod_id}".encode("utf-8")).hexdigest()[:10]
-        task_id = f"pl_{kind}_{digest}"
-
-        self._downloader.submit(
-            task_id=task_id,
-            url=url,
-            dest=tmp_zip,
-            store_to=target_file,
-            accept_ext=ext,
-            speed_limit_bps=limit_kbps * 1024 if limit_kbps > 0 else 0.0,
-        )
-        with self._history_lock:
-            self._pending_history[task_id] = {
-                "kind": kind,
-                "title": title,
-                "folder": folder,
-                "url": url,
-                "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            }
-        return {"ok": True, "task_id": task_id, "folder": folder}
-
-    def platform_mod_feedback(self, mod_id: int, content: str) -> dict:
-        """提交平台 Mod 反馈（需登录）。"""
-        if not (self._account_cfg().get("token") or ""):
-            return {"ok": False, "error": "请先登录账号后再反馈"}
-        content = (content or "").strip()
-        if not content:
-            return {"ok": False, "error": "反馈内容不能为空"}
-        return self._account_request(
-            "POST", f"/api/modsFeedback?mod_id={int(mod_id)}", {"content": content[:500]}
-        )
-
-    def platform_mod_feedbacks(self, mod_id: int) -> dict:
-        """平台 Mod 反馈列表（公开）。"""
-        data = self._account_request("GET", f"/api/modsFeedbacks?mod_id={int(mod_id)}")
-        if data.get("ok") is False and "error" in data:
-            return data
-        return {"ok": True, "data": data}
-
-    def platform_mod_upload(
-        self, title: str, kind: str = "mod", version: str = "", description: str = ""
-    ) -> dict:
-        """上传平台 Mod：弹原生文件选择框选 .rwmod，即传即上架（需登录）。"""
-        import os
-        import urllib.error
-        import urllib.parse
-        import urllib.request
-
-        token = self._account_cfg().get("token") or ""
-        if not token:
-            return {"ok": False, "error": "请先登录账号后再上传"}
-        title = (title or "").strip()
-        if not title:
-            return {"ok": False, "error": "请填写模组标题"}
-        if kind not in ("mod", "map"):
-            return {"ok": False, "error": "类型必须是 mod 或 map"}
-        if self._window is None:
-            return {"ok": False, "error": "窗口未就绪"}
-        try:
-            import webview
-
-            picked = self._window.create_file_dialog(
-                webview.OPEN_DIALOG,
-                file_types=("模组文件 (*.rwmod)",),
-                allow_multiple=False,
-            )
-        except Exception as e:
-            return {"ok": False, "error": f"无法打开文件选择框: {e}"}
-        if not picked:
-            return {"ok": False, "error": "已取消选择"}
-        file_path = picked[0] if isinstance(picked, (list, tuple)) else picked
-        if not file_path or not os.path.isfile(file_path):
-            return {"ok": False, "error": "文件不存在"}
-        name = os.path.basename(str(file_path))
-        if not name.lower().endswith(".rwmod"):
-            return {"ok": False, "error": "仅支持 .rwmod 格式的模组文件"}
-        try:
-            with open(file_path, "rb") as f:
-                raw = f.read()
-        except Exception as e:
-            return {"ok": False, "error": f"读取文件失败: {e}"}
-        if not raw:
-            return {"ok": False, "error": "文件内容为空"}
-
-        params = urllib.parse.urlencode({
-            "title": title,
-            "kind": kind,
-            "version": (version or "").strip(),
-            "description": (description or "").strip(),
-            "file_name": name,
-        })
-        req = urllib.request.Request(
-            url=f"{self._platform_base()}/api/modsUpload?{params}",
-            data=raw,
-            headers={
-                "Content-Type": "application/octet-stream",
-                "Authorization": "Bearer " + token,
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=120) as resp:
-                return json.loads(resp.read().decode("utf-8", errors="replace"))
-        except urllib.error.HTTPError as e:
-            try:
-                payload = json.loads(e.read().decode("utf-8", errors="replace"))
-                if isinstance(payload, dict) and payload.get("error"):
-                    payload["error"] = _decorate_error(payload["error"])
-                    if payload.get("detail"):
-                        payload["detail"] = _decorate_error(payload["detail"])
-                    return payload
-                return {"ok": False, "error": _decorate_error(f"服务返回 HTTP {e.code}")}
-            except Exception:
-                return {"ok": False, "error": _decorate_error(f"服务返回 HTTP {e.code}")}
-        except Exception as e:
-            return {"ok": False, "error": _decorate_error(f"上传失败: {e}")}
-
-    # ==========================================================
-    #  窗口控制
+    #  本地状态
     # ==========================================================
 
     def minimize_window(self) -> None:
@@ -2371,11 +1724,9 @@ class Bridge:
         if status == TaskStatus.COMPLETED.value and task_id.startswith(("mod_", "map_")):
             kind = "mod" if task_id.startswith("mod_") else "map"
             self._invalidate_cache(kind)
-            # 下载成功：把登记的资源信息写入历史（备份清单数据源）
+            # 下载成功后清理任务登记
             with self._history_lock:
-                item = self._pending_history.pop(task_id, None)
-            if item is not None:
-                self._save_history(item)
+                self._pending_history.pop(task_id, None)
             # 通知前端刷新已安装列表
             if self._window is not None:
                 payload = _safe_js_payload({"kind": kind, "task_id": task_id})
@@ -2764,14 +2115,6 @@ class Bridge:
             limit_kbps = float(self._config.get("download_speed_limit_kbps") or 0.0)
 
             def _on_done(tid: str, ok: bool, err: Optional[str]) -> None:
-                if ok:
-                    self._save_history({
-                        "kind": "version",
-                        "title": f"版本 {version}",
-                        "folder": version,
-                        "url": info.url or "",
-                        "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    })
                 self._on_game_version_installed(tid, ok, err, version, version_dir)
 
             self._downloader.submit(

@@ -1,10 +1,9 @@
 """游戏诊断与进程监听模块。
 
-后台监听线程只负责感知游戏进程退出，并在退出时触发外部回调
-（如游戏退出自动云备份），不再做任何异常自动弹窗告警。
+后台监听线程只负责感知游戏进程退出，不再做任何异常自动弹窗告警。
 
-手动全项诊断 run_diagnosis() 保留，由用户在服务页主动运行，
-一键生成包含游戏文件、进程、存档、日志、运行库、服务连通性等项目的报告。
+手动全项诊断 run_diagnosis() 保留，由用户在状态页主动运行，
+一键生成包含游戏文件、进程、存档、日志、运行库等项目的报告。
 """
 from __future__ import annotations
 
@@ -19,7 +18,7 @@ import winreg
 from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 import requests
 
@@ -287,20 +286,11 @@ def resolve_restore_root(entry: dict, game_root: Path) -> Optional[Path]:
 # 游戏进程退出监听线程
 
 class GameMonitor(threading.Thread):
-    """后台监听线程：只负责感知游戏进程退出并触发 on_exit 回调。
+    """后台监听线程：感知游戏进程的启动与退出。"""
 
-    历史上的闪退 / 卡死 / 日志 / 资源（CPU、内存）四类自动告警已按需求移除，
-    保留本线程的唯一原因是游戏退出后要自动执行存档云备份。
-    """
-
-    def __init__(
-        self,
-        launcher: GameLauncher,
-        on_exit: Optional[Callable[[], None]] = None,
-    ) -> None:
+    def __init__(self, launcher: GameLauncher) -> None:
         super().__init__(name="game-monitor", daemon=True)
         self._launcher = launcher
-        self._on_exit = on_exit  # 游戏进程退出（正常 / 异常）后的回调
         self._stop_evt = threading.Event()
         self._lock = threading.Lock()
         self._active = False
@@ -336,7 +326,7 @@ class GameMonitor(threading.Thread):
             self.start()
 
     def stop(self) -> None:
-        """停止监听（用户主动结束游戏 / 启动器退出，不触发退出回调）。"""
+        """停止监听（用户主动结束游戏 / 启动器退出）。"""
         with self._lock:
             self._active = False
         self._stop_evt.set()
@@ -373,16 +363,11 @@ class GameMonitor(threading.Thread):
         if alive:
             return
 
-        # 游戏已退出：记录日志并触发外部回调（如云端自动备份）
+        # 游戏已退出
         logger.info(
             "游戏进程已退出（运行 %d 秒）",
             int(time.time() - self._start_time),
         )
-        if self._on_exit is not None:
-            try:
-                self._on_exit()
-            except Exception:
-                logger.exception("游戏退出回调执行失败")
         self.stop()
 
 
@@ -612,26 +597,7 @@ def run_diagnosis(
                 "message": f"游戏版本清单不可达：{list_url}，下载 / 重装游戏会失败",
             })
 
-    # 10. 配套服务连通性
-    for name in ("room_service", "account", "health_service"):
-        svc = _cfg(config, name)
-        if not isinstance(svc, dict):
-            continue
-        base = svc.get("base_url") or ""
-        if not base:
-            continue
-        if _url_reachable(base):
-            items.append({
-                "id": f"svc_{name}", "label": f"服务连通性（{name}）", "status": "ok",
-                "message": f"{base} 可达",
-            })
-        else:
-            items.append({
-                "id": f"svc_{name}", "label": f"服务连通性（{name}）", "status": "warn",
-                "message": f"{base} 当前不可达（可能维护中或本机未启动）",
-            })
-
-    # 11. 临时目录残留
+    # 10. 临时目录残留
     tmp_dir = launcher.game_dir.parent / "_rw_tmp"
     if tmp_dir.is_dir():
         leftovers = [p for p in tmp_dir.iterdir() if p.is_file()]

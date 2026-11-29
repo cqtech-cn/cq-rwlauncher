@@ -68,10 +68,8 @@ binaries/frpc/frpc_cqrwl.ini
 
 binaries/LEProc/*.exe
 binaries/LEProc/*.dll
-_diag_subclass.py
-_local_backup_test.py
-_nested_test.py
-_probe_native.py
-_verify_embedded.py
-test_hotkey.py
-test_inject.py
+
+# ---------- 追加：本地工作区数据 ----------
+.workbuddy/
+backgrounds/*.jpg
+backgrounds/*.png

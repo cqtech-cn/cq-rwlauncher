@@ -12,12 +12,12 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 # 应用版本信息（单一来源，前端"关于"页从后端读取，避免硬编码脱节）
-APP_VERSION = "3.10"
+APP_VERSION = "3.11"
 
 
 def _app_build_date() -> str:
     """构建日期：优先读打包时写入的 build_meta.json，读不到用回退值。"""
-    fallback = "2026-08-25"
+    fallback = "2026-11-29"
     try:
         base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
         meta = json.loads((base / "build_meta.json").read_text(encoding="utf-8"))
@@ -67,13 +67,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
     # Locale Emulator / 中文输入助手 相关功能已移除（见 git 历史）
 
-    # 服务可用性监控：启动器从该地址拉取各公网服务的健康状态
-    # 由配套服务自带 /api/status 提供（Go 版 / Python 版均可）
-    "health_service": {
-        "base_url": "http://server.cqfishnet.cn:48117",  # 监控服务地址（配套服务自带 /api/status）
-        "timeout": 5,                            # HTTP 请求超时（秒）
-    },
-
     # FRP 内网穿透：把本机游戏端口映射到公网
     "frp": {
         "enabled": False,                # 启动器启动时是否自动启动 frpc
@@ -87,25 +80,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "frpc_path": "",                 # 留空 = 自动用 binaries/frpc/frpc.exe
     },
 
-    # 云端账号服务（登录注册 + 玩家数据备份）
-    # 注册仅需用户名 + 密码（面向学生，无需邮箱 / 手机号）
-    "account": {
-        "base_url": "http://server.cqfishnet.cn:48117",  # 公网默认；本地调试改 http://127.0.0.1:4123
-        "timeout": 5,                          # HTTP 请求超时（秒）
-        "username": "",                        # 当前登录账号（空 = 未登录）
-        "token": "",                           # 会话 token（本地保存）
-        "last_backup_at": "",                  # 最近一次云端备份时间
-    },
-
-    # 账号自动备份：游戏关闭后把游客身份 + 模组 URL 清单自动上传云端
-    "account_backup_enabled": True,
-
-    # 末忆铁锈盒子搜索：优先走后端代理（带缓存降级），失败回退本地直连
-    "rtsbox_proxy_enabled": True,
-
-    # 模组分享同步码：默认有效期（小时，对应后端 SHARE_CODE_TTL_HOURS）
-    "share_code_ttl_hours": 168,
-
     # 更新检查：从版本公告页拉取版本号与更新介绍
     # 公告格式：JSON（顶层 latest_version / versions）或纯文本两行（version:X.X.X / info:<更新内容>）
     # 旧公告页 server-vs-ot.cqfishnet.cn 已确认下线（三家公共 DNS 均无记录），故不再提供默认地址；
@@ -118,7 +92,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # 游戏本体版本清单：独立于启动器更新检查，从该 JSON 拉取游戏各版本下载地址
     # 格式与 version_manager 兼容的 editions 结构：{"editions":{"default":{"latest_version":"...","versions":{...}}}}
     "game_version_list": {
-        "url": "https://cdn.cqfishnet.cn/windows.json",  # 游戏版本清单地址（CDN 镜像站）
+        "url": "https://cqrwl.cn-nb1.rains3.com/windows.json",  # 游戏版本清单地址（对象存储 / CDN）
         "timeout": 5,                                       # HTTP 请求超时（秒）
     },
 
@@ -139,6 +113,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "cache_max_age_days": 30, # 本地缓存有效期（天），超期则重新联网同步
     },
 }
+
+
+# 已下线的版本清单域名：老用户配置里的地址会被迁移到 DEFAULT_CONFIG 中的当前地址
+_LEGACY_MANIFEST_HOSTS = ("cdn.cqfishnet.cn", "mirror.cqfishnet.cn")
 
 
 class Config:
@@ -209,25 +187,18 @@ class Config:
                 logger.info("配置迁移：%s 随正版弹窗一并移除", key)
                 changed = True
 
-        # 健康监控：旧独立监控进程与旧 IP 端口均已下线，改走配套服务自带状态接口
-        health = self._data.get("health_service")
-        if isinstance(health, dict) and any(
-            m in str(health.get("base_url", ""))
-            for m in ("103.40.14.90:13711", "64.90.0.120:48117", "cqrwl-server.cqfishnet.cn")
+        # 已移除的功能配置：旧版本升级时一并清理
+        for key in (
+            "account",
+            "account_backup_enabled",
+            "health_service",
+            "rtsbox_proxy_enabled",
+            "share_code_ttl_hours",
         ):
-            health["base_url"] = DEFAULT_CONFIG["health_service"]["base_url"]
-            logger.info("配置迁移：health_service.base_url 由旧地址覆盖为新地址")
-            changed = True
-
-        # 账号服务：旧 IP 端口已下线，改走新配套服务域名
-        account = self._data.get("account")
-        if isinstance(account, dict) and any(
-            m in str(account.get("base_url", ""))
-            for m in ("103.40.14.90:48117", "64.90.0.120:48117", "cqrwl-server.cqfishnet.cn")
-        ):
-            account["base_url"] = DEFAULT_CONFIG["account"]["base_url"]
-            logger.info("配置迁移：account.base_url 由旧地址覆盖为新地址")
-            changed = True
+            if key in self._data:
+                self._data.pop(key, None)
+                logger.info("配置迁移：%s 随账号/平台/远程状态功能移除", key)
+                changed = True
 
         # frp 服务端：旧服务器已下线，默认地址清空，改为用户自填
         frp = self._data.get("frp")
@@ -249,13 +220,13 @@ class Config:
             logger.info("配置迁移：update_check.url 旧公告页已下线，地址已清空")
             changed = True
 
-        # 游戏版本清单：旧镜像域名已下线，改走 CDN
+        # 游戏版本清单：cdn / mirror 旧域名已下线，统一迁到当前对象存储地址
         gv = self._data.get("game_version_list")
         if isinstance(gv, dict):
             gv_url = str(gv.get("url", ""))
-            if "mirror.cqfishnet.cn" in gv_url and "cdn.cqfishnet.cn" not in gv_url:
+            if any(host in gv_url for host in _LEGACY_MANIFEST_HOSTS):
                 gv["url"] = DEFAULT_CONFIG["game_version_list"]["url"]
-                logger.info("配置迁移：game_version_list.url 由旧地址覆盖为新地址")
+                logger.info("配置迁移：game_version_list.url 旧域名已下线，已改为 %s", gv["url"])
                 changed = True
 
         return changed

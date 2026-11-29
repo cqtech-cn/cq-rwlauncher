@@ -11,9 +11,6 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
-    AccountLogin: typeof import('./components/AccountLogin.vue')['default']
-    AccountProfile: typeof import('./components/AccountProfile.vue')['default']
-    BackupPanel: typeof import('./components/BackupPanel.vue')['default']
     ElButton: typeof import('element-plus/es')['ElButton']
     ElCheckbox: typeof import('element-plus/es')['ElCheckbox']
     ElCheckboxGroup: typeof import('element-plus/es')['ElCheckboxGroup']

@@ -176,95 +176,6 @@ export const configApi = {
   getCloseBehavior: () => call<string | null>('get_close_behavior'),
 }
 
-/* 云端账号（登录注册 + 玩家数据备份） */
-export interface AccountStatus {
-  ok: boolean
-  base_url: string
-  timeout: number
-  username: string
-}
-
-export interface AccountHealth {
-  ok: boolean
-  reachable: boolean
-  service?: string
-  version?: string
-  users_total?: number
-  error?: string
-}
-
-export interface AuthResult {
-  ok: boolean
-  token?: string
-  username?: string
-  created_at?: string
-  has_backup?: boolean
-  error?: string
-  detail?: string
-}
-
-export interface ProfileMod {
-  title: string
-  url: string
-  kind: 'mod' | 'map'
-}
-
-export interface BackupStatus {
-  ok: boolean
-  logged_in: boolean
-  mode: 'cloud' | 'local' | 'none'
-  auto_enabled: boolean
-  preferences_path: string
-  preferences_exists: boolean
-  backup_mods: number
-  installed_mods: number
-  installed_maps: number
-  last_backup_at: string
-}
-
-export interface RestoreResult extends AuthResult {
-  preferences_xml?: string
-  mods?: ProfileMod[]
-  restored?: { preferences: boolean; preferences_path: string }
-  mode?: 'cloud' | 'local'
-}
-
-export interface BackupResult extends AuthResult {
-  updated_at?: string
-  mods?: number
-  mode?: 'cloud' | 'local'
-}
-
-export const backupApi = {
-  status: () => call<BackupStatus>('account_backup_status'),
-  backupNow: () => call<BackupResult>('account_backup_now'),
-  restore: () => call<RestoreResult>('account_restore'),
-}
-
-export interface CaptchaResult extends AuthResult {
-  captcha_id?: string
-  prompt?: string
-  image?: string
-  expires_in?: number
-}
-
-export const authApi = {
-  status: () => call<AccountStatus>('get_account_status'),
-  setConfig: (cfg: { base_url?: string; timeout?: number }) =>
-    call<AccountStatus>('set_account_config', cfg),
-  health: () => call<AccountHealth>('account_health'),
-  getCaptcha: () => call<CaptchaResult>('account_captcha'),
-  register: (username: string, password: string, captchaId: string, captchaAnswer: string, phone = '', email = '') =>
-    call<AuthResult>('account_register', username, password, captchaId, captchaAnswer, phone, email),
-  login: (username: string, password: string, captchaId: string, captchaAnswer: string) =>
-    call<AuthResult>('account_login', username, password, captchaId, captchaAnswer),
-  logout: () => call<AuthResult>('account_logout'),
-  me: () => call<AuthResult>('account_me'),
-  profileUpload: (preferencesXml: string, mods: ProfileMod[]) =>
-    call<AuthResult>('account_profile_upload', preferencesXml, mods),
-  profilePull: () => call<AuthResult>('account_profile_pull'),
-}
-
 /* 游戏 */
 export interface GameStatus {
   exists: boolean
@@ -408,25 +319,12 @@ export interface ResourceItem {
   folder: string
   installed: boolean
   version?: string
-  /** 数据源：rtsbox=末忆铁锈盒子 / platform=平台自有（有 mod_id 即平台源） */
-  source?: 'rtsbox' | 'platform'
-  mod_id?: number
-  description?: string
-  uploader?: string
-  file_size?: number
-  downloads?: number
-  created_at?: string
 }
 
-/** 模组 / 地图搜索结果。error 非空仅代表"这次没有可用结果"，
- *  fallback_reason 代表已降级但结果仍可用（例如账号服务不可用、改走本地 rtsbox 直连）。 */
+/** 模组 / 地图搜索结果。error 非空仅代表"这次没有可用结果" */
 export interface ResourceSearchResult {
   items: ResourceItem[]
   error: string | null
-  /** 实际生效的通道：proxy=配套服务代理 / local=本地 rtsbox 直连 */
-  via?: 'proxy' | 'local'
-  /** 降级原因。有值时结果依然可用，前端应提示而非报错 */
-  fallback_reason?: string | null
 }
 
 export const resourceApi = {
@@ -437,8 +335,6 @@ export const resourceApi = {
   getBbsPost: (url: string) =>
     call<{ ok: boolean; html?: string; error?: string }>('get_bbs_post', url),
   listInstalled: (kind: 'mod' | 'map') => call<string[]>('list_installed', kind),
-  localInstalled: () =>
-    call<{ ok: boolean; items: ProfileMod[]; error?: string }>('resource_local_installed'),
   clearGameCache: (targets: string[]) =>
     call<{ ok: boolean; error: string | null; removed: Record<string, number> }>('clear_game_cache', targets),
   download: (kind: 'mod' | 'map', title: string, downurl: string) =>
@@ -451,130 +347,32 @@ export const resourceApi = {
   list: () => call<Array<{ task_id: string; status: string; downloaded: number; total: number; progress: number; error?: string }>>('get_downloads'),
 }
 
-/* 模组分享同步码（配套服务，匿名） */
-export interface ShareCodeResult {
-  ok: boolean
-  code?: string
-  mods?: ProfileMod[]
-  source?: string
-  created_at?: string
-  expires_at?: string
-  error?: string
-}
-
-export const shareCodeApi = {
-  create: (mods: ProfileMod[], ttlHours = 0) =>
-    call<ShareCodeResult>('share_code_create', mods, ttlHours),
-  resolve: (code: string) =>
-    call<ShareCodeResult>('share_code_resolve', code),
-  delete: (code: string) =>
-    call<ShareCodeResult>('share_code_delete', code),
-}
-
-/* 房间（配套服务 RW-HPS 集成） */
-export interface RoomItem {
-  ok?: boolean
-  room_id: string
+/* 本地状态 */
+export interface LocalServiceState {
+  key: string
   name: string
-  host: string
-  players: number
-  max_players: number
-  version: string
-  map: string
-  mode: string
-  share_code: string
-  status: string
-  last_seen_at: string
+  status: 'normal' | 'warn' | 'down'
+  detail?: string
+  latency_ms?: number
 }
 
-export interface RoomListResult {
+export interface LocalStatusEvent {
+  service: string
+  level: string
+  detail?: string
+  time?: string
+}
+
+export interface LocalStatusResult {
   ok: boolean
-  total: number
-  rwhps_configured: boolean
-  items: RoomItem[]
+  checked_at?: string
+  services?: LocalServiceState[]
+  events?: LocalStatusEvent[]
   error?: string
 }
 
-export interface RoomSyncResult {
-  ok: boolean
-  queued: number
-  total: number
-  results?: Array<{ title: string; ok: boolean; error?: string; installed?: boolean }>
-  error?: string
-}
-
-export const roomApi = {
-  list: (status = 'open') => call<RoomListResult>('room_list', status),
-  bindShare: (roomId: string, shareCode: string) =>
-    call<RoomItem & { error?: string }>('room_bind_share', roomId, shareCode),
-  syncMods: (roomId: string) =>
-    call<RoomSyncResult>('room_sync_mods', roomId),
-}
-
-/* 平台自有 Mod（配套服务，与 rtsbox 并列的数据源 2） */
-export interface PlatformModFeedback {
-  id: number
-  mod_id: number
-  username: string
-  content: string
-  created_at: string
-}
-
-export const platformApi = {
-  /** 状态页总数据（公网服务探测 + 本机资源 + 事件） */
-  status: () =>
-    call<{
-      ok: boolean
-      error?: string
-      data?: {
-        checked_at?: string
-        services?: Array<{
-          name: string
-          url: string
-          status: 'normal' | 'down'
-          latency_ms?: number
-          uptime_7d?: number
-          detail?: string
-          /** 后台配置的线路说明：异常时优先展示，无则前端用默认文案 */
-          note?: string
-        }>
-        server?: {
-          hostname?: string
-          memory_percent?: number | null
-          disk_percent?: number | null
-          uptime_hours?: number | null
-        }
-        events?: Array<{
-          service: string
-          level: string
-          detail?: string
-          time?: string
-        }>
-      }
-    }>('get_platform_status'),
-  /** 搜索平台 Mod / 地图（kind 传 'mod' | 'map' | '' 全部） */
-  search: (keyword = '', kind = '', page = 1) =>
-    call<{ items: ResourceItem[]; total: number; error: string | null }>(
-      'search_platform_mods', keyword, kind, page,
-    ),
-  /** 下载平台 Mod（.rwmod，复用下载管理器） */
-  download: (modId: number, title: string, kind: 'mod' | 'map') =>
-    call<{ ok: boolean; task_id?: string; folder?: string; error?: string; installed?: boolean }>(
-      'platform_mod_download', modId, title, kind,
-    ),
-  /** 提交反馈（需登录） */
-  feedback: (modId: number, content: string) =>
-    call<{ ok: boolean; error?: string; detail?: string }>('platform_mod_feedback', modId, content),
-  /** 反馈列表（公开） */
-  feedbacks: (modId: number) =>
-    call<{ ok: boolean; data?: { total: number; items: PlatformModFeedback[] }; error?: string }>(
-      'platform_mod_feedbacks', modId,
-    ),
-  /** 上传平台 Mod（弹原生文件选择框选 .rwmod，即传即上架，需登录） */
-  upload: (title: string, kind: 'mod' | 'map', version: string, description: string) =>
-    call<{ ok: boolean; id?: number; error?: string; detail?: string }>(
-      'platform_mod_upload', title, kind, version, description,
-    ),
+export const localStatusApi = {
+  status: () => call<LocalStatusResult>('get_local_status'),
 }
 
 /* 窗口控制 */

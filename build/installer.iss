@@ -1,6 +1,6 @@
 ; CQ RWLauncher 主线安装向导（沿用旧版 AppId、图标、协议和中文向导）
 #define MyAppName "CQ RWLauncher"
-#define MyAppVersion "3.10"
+#define MyAppVersion "3.11"
 #define MyAppPublisher "CQFISH & 喵酱"
 #define MyAppURL "http://cqrwldocs.cqfishnet.cn/"
 #define MyAppExeName "CQRWLauncher.exe"

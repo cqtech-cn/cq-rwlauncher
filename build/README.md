@@ -1,6 +1,6 @@
 # Windows 安装包构建指引
 
-本目录沿用旧版主线安装向导的 AppId、简体中文语言文件、程序与安装图标、向导图片及用户协议。版本号在 `installer.iss` 与 `version_info.txt` 中同步维护（当前 3.10）。
+本目录沿用旧版主线安装向导的 AppId、简体中文语言文件、程序与安装图标、向导图片及用户协议。版本号在 `installer.iss` 与 `version_info.txt` 中同步维护（当前 3.11）。
 
 ## 准备
 
@@ -21,4 +21,4 @@ python -c "import datetime,json,pathlib; now=datetime.datetime.now(); pathlib.Pa
 
 如果 Inno Setup 安装在其他位置，请将最后一条命令中的 `ISCC.exe` 路径改为实际安装路径。
 
-主程序输出为 `dist/CQRWLauncher.exe`；安装程序输出为 `build/installer_output/CQRWLauncher-Setup-3.10.exe`。安装向导包含许可协议、安装位置选择、可选桌面快捷方式及安装完成后运行程序。安装时不覆盖已有的 `config.json`，也不捆绑游戏本体。`frpc.exe` 当前未提供，需使用内网穿透功能时自行放在安装目录的 `binaries/frpc/` 下。
+主程序输出为 `dist/CQRWLauncher.exe`；安装程序输出为 `build/installer_output/CQRWLauncher-Setup-3.11.exe`。安装向导包含许可协议、安装位置选择、可选桌面快捷方式及安装完成后运行程序。安装时不覆盖已有的 `config.json`，也不捆绑游戏本体。`frpc.exe` 当前未提供，需使用内网穿透功能时自行放在安装目录的 `binaries/frpc/` 下。
